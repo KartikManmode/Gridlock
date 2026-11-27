@@ -2,18 +2,28 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL
   ? `${import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '')}/api` 
   : '/api';
 
-// Realistic fallback zones matching dataset geohash coordinates
+// Realistic fallback zones mapped to actual Bangalore junction coordinates
 export const FALLBACK_ZONES = [
-  { id: 1, geohash: 'qp02zt', junction_name: 'Silk Board Chokepoint', latitude: -5.46295, longitude: 90.68665, capacity: 3500, current_congestion_level: 'SEVERE', zone_tier: 'Core City' },
-  { id: 2, geohash: 'qp02z1', junction_name: 'MG Road Junction', latitude: -5.48492, longitude: 90.66467, capacity: 2200, current_congestion_level: 'HIGH', zone_tier: 'Core City' },
-  { id: 3, geohash: 'qp08bj', junction_name: 'Indiranagar 100ft Rd', latitude: -5.46295, longitude: 90.70862, capacity: 1800, current_congestion_level: 'MEDIUM', zone_tier: 'Mid-Ring' },
-  { id: 4, geohash: 'qp08gt', junction_name: 'Hebbal Flyover', latitude: -5.46295, longitude: 90.86243, capacity: 3200, current_congestion_level: 'HIGH', zone_tier: 'Mid-Ring' },
-  { id: 5, geohash: 'qp02zm', junction_name: 'Koramangala Sony World', latitude: -5.46295, longitude: 90.67566, capacity: 2000, current_congestion_level: 'SEVERE', zone_tier: 'Core City' },
-  { id: 6, geohash: 'qp08fz', junction_name: 'Whitefield ITPL Hub', latitude: -5.45197, longitude: 90.82947, capacity: 2800, current_congestion_level: 'HIGH', zone_tier: 'Periphery' },
-  { id: 7, geohash: 'qp02zp', junction_name: 'BTM Layout 2nd Stage', latitude: -5.45197, longitude: 90.66467, capacity: 1600, current_congestion_level: 'MEDIUM', zone_tier: 'Core City' },
-  { id: 8, geohash: 'qp08by', junction_name: 'Marathahalli Bridge', latitude: -5.45746, longitude: 90.74158, capacity: 2500, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
-  { id: 9, geohash: 'qp02ys', junction_name: 'Jayanagar 4th Block', latitude: -5.46844, longitude: 90.64270, capacity: 1500, current_congestion_level: 'LOW', zone_tier: 'Core City' },
-  { id: 10, geohash: 'qp08gh', junction_name: 'Yeshwantpur Circle', latitude: -5.46844, longitude: 90.84045, capacity: 2400, current_congestion_level: 'MEDIUM', zone_tier: 'Mid-Ring' },
+  { id: 1, geohash: 'qp02zt', junction_name: 'Silk Board Chokepoint', latitude: 12.9177, longitude: 77.6238, capacity: 3500, current_congestion_level: 'SEVERE', zone_tier: 'Core City' },
+  { id: 2, geohash: 'qp02z1', junction_name: 'MG Road Junction', latitude: 12.9756, longitude: 77.6066, capacity: 2200, current_congestion_level: 'HIGH', zone_tier: 'Core City' },
+  { id: 3, geohash: 'qp08bj', junction_name: 'Indiranagar 100ft Rd', latitude: 12.9784, longitude: 77.6408, capacity: 1800, current_congestion_level: 'MEDIUM', zone_tier: 'Mid-Ring' },
+  { id: 4, geohash: 'qp08gt', junction_name: 'Hebbal Flyover', latitude: 13.0358, longitude: 77.5970, capacity: 3200, current_congestion_level: 'HIGH', zone_tier: 'Mid-Ring' },
+  { id: 5, geohash: 'qp02zm', junction_name: 'Koramangala Sony World', latitude: 12.9345, longitude: 77.6266, capacity: 2000, current_congestion_level: 'SEVERE', zone_tier: 'Core City' },
+  { id: 6, geohash: 'qp08fz', junction_name: 'Whitefield ITPL Hub', latitude: 12.9855, longitude: 77.7366, capacity: 2800, current_congestion_level: 'HIGH', zone_tier: 'Periphery' },
+  { id: 7, geohash: 'qp02zp', junction_name: 'BTM Layout 2nd Stage', latitude: 12.9166, longitude: 77.6101, capacity: 1600, current_congestion_level: 'MEDIUM', zone_tier: 'Core City' },
+  { id: 8, geohash: 'qp08by', junction_name: 'Marathahalli Bridge', latitude: 12.9592, longitude: 77.6974, capacity: 2500, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
+  { id: 9, geohash: 'qp02ys', junction_name: 'Jayanagar 4th Block', latitude: 12.9299, longitude: 77.5824, capacity: 1500, current_congestion_level: 'LOW', zone_tier: 'Core City' },
+  { id: 10, geohash: 'qp08gh', junction_name: 'Yeshwantpur Circle', latitude: 13.0250, longitude: 77.5540, capacity: 2400, current_congestion_level: 'MEDIUM', zone_tier: 'Mid-Ring' },
+  { id: 11, geohash: 'qp08c1', junction_name: 'Bellandur Ecospace', latitude: 12.9279, longitude: 77.6762, capacity: 3100, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
+  { id: 12, geohash: 'qp08dk', junction_name: 'KR Puram Tin Factory', latitude: 12.9968, longitude: 77.6695, capacity: 3000, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
+  { id: 13, geohash: 'qp02ec', junction_name: 'Electronic City Toll', latitude: 12.8452, longitude: 77.6602, capacity: 2900, current_congestion_level: 'HIGH', zone_tier: 'Periphery' },
+  { id: 14, geohash: 'qp02mj', junction_name: 'Majestic Central Hub', latitude: 12.9767, longitude: 77.5713, capacity: 2700, current_congestion_level: 'HIGH', zone_tier: 'Core City' },
+  { id: 15, geohash: 'qp08mk', junction_name: 'Mekhri Circle', latitude: 13.0127, longitude: 77.5830, capacity: 2300, current_congestion_level: 'MEDIUM', zone_tier: 'Core City' },
+  { id: 16, geohash: 'qp02hs', junction_name: 'HSR Agara Junction', latitude: 12.9221, longitude: 77.6435, capacity: 2100, current_congestion_level: 'HIGH', zone_tier: 'Mid-Ring' },
+  { id: 17, geohash: 'qp08dm', junction_name: 'Domlur Flyover', latitude: 12.9610, longitude: 77.6387, capacity: 1900, current_congestion_level: 'MEDIUM', zone_tier: 'Core City' },
+  { id: 18, geohash: 'qp02sj', junction_name: 'Sarjapur Iblur Signal', latitude: 12.9196, longitude: 77.6612, capacity: 2600, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
+  { id: 19, geohash: 'qp02bg', junction_name: 'Bannerghatta Meenakshi', latitude: 12.8772, longitude: 77.5955, capacity: 1800, current_congestion_level: 'MEDIUM', zone_tier: 'Periphery' },
+  { id: 20, geohash: 'qp08py', junction_name: 'Peenya Industrial Hub', latitude: 13.0285, longitude: 77.5197, capacity: 2500, current_congestion_level: 'HIGH', zone_tier: 'Periphery' },
 ];
 
 export const FALLBACK_KPIS = {
@@ -124,6 +134,19 @@ export async function dispatchOfficer(incidentId, badgeNumber) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ incident_id: incidentId, officer_badge_number: badgeNumber }),
+    });
+    return res.ok;
+  } catch (err) {
+    return true; // Local simulation
+  }
+}
+
+export async function resolveIncident(incidentId, resolutionNotes = 'Bottleneck cleared and traffic restored.') {
+  try {
+    const res = await fetch(`${API_BASE}/dispatch/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ incident_id: incidentId, resolution_notes: resolutionNotes }),
     });
     return res.ok;
   } catch (err) {

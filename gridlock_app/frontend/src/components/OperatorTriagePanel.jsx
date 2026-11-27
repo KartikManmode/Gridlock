@@ -4,6 +4,7 @@ import { ShieldAlert, Radio, CheckCircle, ChevronLeft, ChevronRight, UserCheck }
 export const OperatorTriagePanel = ({
   incidents,
   onDispatchOfficer,
+  onResolveIncident,
   onSelectIncidentZone,
 }) => {
   const [isOpen, setIsOpen] = useState(true);
@@ -25,13 +26,13 @@ export const OperatorTriagePanel = ({
 
   return (
     <div
-      className={`absolute top-20 left-6 z-20 transition-all duration-300 flex ${
-        isOpen ? 'w-84' : 'w-10'
+      className={`absolute top-16 left-4 z-20 transition-all duration-300 flex ${
+        isOpen ? 'w-80' : 'w-10'
       }`}
     >
       {/* Triage Container */}
       {isOpen && (
-        <div className="w-80 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-xl flex flex-col max-h-[calc(100vh-14rem)] overflow-hidden">
+        <div className="w-76 rounded-2xl bg-slate-950/75 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] backdrop-blur-xl flex flex-col max-h-[calc(100vh-14.5rem)] overflow-hidden">
           {/* Panel Header */}
           <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
             <div className="flex items-center space-x-2">
@@ -142,12 +143,21 @@ export const OperatorTriagePanel = ({
                   )}
 
                   {inc.status === 'DISPATCHED' && (
-                    <div className="mt-2 flex items-center justify-between text-[11px] bg-slate-900 px-2 py-1.5 rounded-lg border border-sky-500/30">
-                      <div className="flex items-center space-x-1.5 text-sky-400 font-mono">
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>{inc.officer_badge_number || 'KA-TP-1042'}</span>
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] bg-slate-900 px-2 py-1.5 rounded-lg border border-sky-500/30">
+                        <div className="flex items-center space-x-1.5 text-sky-400 font-mono">
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>{inc.officer_badge_number || 'KA-TP-1042'}</span>
+                        </div>
+                        <span className="text-[10px] text-amber-400 font-medium">En Route</span>
                       </div>
-                      <span className="text-[10px] text-amber-400 font-medium">En Route</span>
+                      <button
+                        onClick={() => onResolveIncident(inc.id)}
+                        className="w-full py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 font-semibold text-[11px] flex items-center justify-center space-x-1 transition-all cursor-pointer"
+                      >
+                        <CheckCircle className="w-3 h-3" />
+                        <span>Mark Cleared</span>
+                      </button>
                     </div>
                   )}
 

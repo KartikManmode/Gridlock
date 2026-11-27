@@ -57,11 +57,28 @@ export function decodeGeohash(geohash) {
 }
 
 /**
- * Returns GeoJSON polygon coordinates for a geohash bounding box.
+ * Returns GeoJSON polygon coordinates for a zone.
+ * Uses zone.latitude/longitude if available (a ~600m geohash-6 sized cell),
+ * otherwise falls back to decoding the geohash string.
  * @param {string} geohash
+ * @param {number} [lat]
+ * @param {number} [lon]
  * @returns {number[][][]}
  */
-export function geohashToPolygonCoordinates(geohash) {
+export function geohashToPolygonCoordinates(geohash, lat, lon) {
+  if (typeof lat === 'number' && typeof lon === 'number') {
+    const dLat = 0.00275; // ~610m height (geohash-6 equivalent)
+    const dLon = 0.0055;  // ~1.1km width
+    return [
+      [
+        [lon - dLon, lat - dLat],
+        [lon + dLon, lat - dLat],
+        [lon + dLon, lat + dLat],
+        [lon - dLon, lat + dLat],
+        [lon - dLon, lat - dLat],
+      ],
+    ];
+  }
   const bbox = decodeGeohashBBox(geohash);
   return [
     [

@@ -11,6 +11,7 @@ import {
   fetchIncidents,
   reportIncident,
   dispatchOfficer,
+  resolveIncident,
   FALLBACK_KPIS,
   FALLBACK_ZONES,
   FALLBACK_INCIDENTS,
@@ -77,6 +78,22 @@ export function App() {
     }));
   };
 
+  // Handle incident resolution
+  const handleResolveIncident = async (incidentId) => {
+    await resolveIncident(incidentId);
+    setIncidents(prev =>
+      prev.map(inc =>
+        inc.id === incidentId
+          ? { ...inc, status: 'RESOLVED' }
+          : inc
+      )
+    );
+    setKpis(prev => ({
+      ...prev,
+      active_incidents_count: Math.max(0, prev.active_incidents_count - 1),
+    }));
+  };
+
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-950 overflow-hidden font-sans">
       {/* Top Application Bar */}
@@ -108,6 +125,7 @@ export function App() {
           <OperatorTriagePanel
             incidents={incidents}
             onDispatchOfficer={handleDispatchOfficer}
+            onResolveIncident={handleResolveIncident}
             onSelectIncidentZone={(zoneId) => {
               const matched = zones.find(z => z.id === zoneId);
               if (matched) setSelectedZone(matched);

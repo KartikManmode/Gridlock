@@ -40,7 +40,7 @@ export const TimeSlider = ({ slotIndex, onSlotChange }) => {
   }, [isPlaying, slotIndex, speed, onSlotChange]);
 
   return (
-    <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-20 w-[92%] max-w-3xl px-5 py-3.5 rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl backdrop-blur-md">
+    <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-20 w-[88%] max-w-2xl px-5 py-3 rounded-2xl bg-slate-950/80 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.65)] backdrop-blur-xl">
       <div className="flex items-center justify-between mb-2">
         {/* Current Time Badge */}
         <div className="flex items-center space-x-3">

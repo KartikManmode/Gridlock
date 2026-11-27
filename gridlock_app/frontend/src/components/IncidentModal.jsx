@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, AlertTriangle, Send } from 'lucide-react';
 
 export const IncidentModal = ({
@@ -13,6 +13,12 @@ export const IncidentModal = ({
   const [severity, setSeverity] = useState('HIGH');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (preselectedZone?.id) {
+      setSelectedZoneId(preselectedZone.id);
+    }
+  }, [preselectedZone]);
 
   if (!isOpen) return null;
 
