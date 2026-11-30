@@ -1,7 +1,7 @@
 import express from 'express';
 import { ZoneService } from '../services/zoneService.js';
 import { SensorService } from '../services/sensorService.js';
-import { AuthService } from '../services/authService.js';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -26,17 +26,7 @@ router.get('/zones/:zone_id', async (req, res) => {
   }
 });
 
-router.post('/zones', async (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.split(' ')[1];
-      AuthService.checkPermission(token, 'zones:manage');
-    } catch (err) {
-      return res.status(403).json({ detail: err.message });
-    }
-  }
-
+router.post('/zones', requireAuth, requirePermission('zones:manage'), async (req, res) => {
   try {
     const zone = await ZoneService.createZone(req.body);
     return res.status(201).json(zone);

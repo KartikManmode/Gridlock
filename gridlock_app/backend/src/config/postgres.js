@@ -7,11 +7,12 @@ let pool = null;
 
 if (config.DATABASE_URL) {
   try {
+    const isLocal =
+      config.DATABASE_URL.includes('localhost') ||
+      config.DATABASE_URL.includes('127.0.0.1');
     pool = new Pool({
       connectionString: config.DATABASE_URL,
-      ssl: {
-        rejectUnauthorized: false,
-      },
+      ssl: isLocal ? false : { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,

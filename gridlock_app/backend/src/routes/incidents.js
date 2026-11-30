@@ -1,20 +1,12 @@
 import express from 'express';
 import { IncidentService } from '../services/incidentService.js';
 import { DispatchService } from '../services/dispatchService.js';
-import { AuthService } from '../services/authService.js';
+import { optionalAuth, requireAuth, requirePermission } from '../middleware/auth.js';
 
 const router = express.Router();
 
-router.post('/incidents', async (req, res) => {
-  let userId = null;
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
-    const payload = AuthService.verifyToken(token);
-    if (payload) {
-      userId = payload.sub;
-    }
-  }
+router.post('/incidents', optionalAuth, async (req, res) => {
+  const userId = req.user ? req.user.sub : null;
 
   try {
     const incident = await IncidentService.reportViolation(req.body, userId);
@@ -39,17 +31,7 @@ router.get('/incidents', async (req, res) => {
   }
 });
 
-router.post('/dispatch', async (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.split(' ')[1];
-      AuthService.checkPermission(token, 'dispatch:manage');
-    } catch (err) {
-      return res.status(403).json({ detail: err.message });
-    }
-  }
-
+router.post('/dispatch', requireAuth, requirePermission('dispatch:manage'), async (req, res) => {
   try {
     const dispatch = await DispatchService.dispatchUnit(req.body);
     return res.status(201).json({
@@ -62,19 +44,9 @@ router.post('/dispatch', async (req, res) => {
   }
 });
 
-router.post('/dispatch/resolve', async (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.split(' ')[1];
-      AuthService.checkPermission(token, 'dispatch:manage');
-    } catch (err) {
-      return res.status(403).json({ detail: err.message });
-    }
-  }
-
+router.post('/dispatch/resolve', requireAuth, requirePermission('dispatch:manage'), async (req, res) => {
   try {
-    const result = await DispatchService.resolveIncident(req.body);
+    await DispatchService.resolveIncident(req.body);
     return res.json({
       status: 'RESOLVED',
       message: `Incident ${req.body.incident_id} successfully resolved.`,

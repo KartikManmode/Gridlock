@@ -2,6 +2,47 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL
   ? `${import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '')}/api` 
   : '/api';
 
+const TOKEN_STORAGE_KEY = 'gridlock_auth_token';
+const USER_STORAGE_KEY = 'gridlock_auth_user';
+
+export function getAuthToken() {
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthSession(token, user) {
+  if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+}
+
+export function clearAuthSession() {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  localStorage.removeItem(USER_STORAGE_KEY);
+}
+
+function getAuthHeaders(extra = {}) {
+  const token = getAuthToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
+export const FALLBACK_USERS = [
+  { id: 1, name: 'Control Admin', email: 'admin@gridlock.city', role: 'admin', created_at: '2026-01-10T08:00:00Z' },
+  { id: 2, name: 'Traffic Operator', email: 'operator@gridlock.city', role: 'operator', created_at: '2026-01-12T09:30:00Z' },
+  { id: 3, name: 'Bangalore Commuter', email: 'citizen@gridlock.city', role: 'citizen', created_at: '2026-02-01T14:15:00Z' },
+];
+
 // Realistic fallback zones mapped to actual Bangalore junction coordinates
 export const FALLBACK_ZONES = [
   { id: 1, geohash: 'qp02zt', junction_name: 'Silk Board Chokepoint', latitude: 12.9177, longitude: 77.6238, capacity: 3500, current_congestion_level: 'SEVERE', zone_tier: 'Core City' },
@@ -105,7 +146,7 @@ export async function reportIncident(payload) {
   try {
     const res = await fetch(`${API_BASE}/incidents`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
     if (res.ok) {
@@ -132,12 +173,19 @@ export async function dispatchOfficer(incidentId, badgeNumber) {
   try {
     const res = await fetch(`${API_BASE}/dispatch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ incident_id: incidentId, officer_badge_number: badgeNumber }),
     });
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Unauthorized to dispatch units.');
+    }
     return res.ok;
   } catch (err) {
-    return true; // Local simulation
+    if (err.message.includes('Unauthorized') || err.message.includes('Forbidden') || err.message.includes('Authentication')) {
+      throw err;
+    }
+    return true; // Local simulation when offline
   }
 }
 
@@ -145,12 +193,19 @@ export async function resolveIncident(incidentId, resolutionNotes = 'Bottleneck 
   try {
     const res = await fetch(`${API_BASE}/dispatch/resolve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ incident_id: incidentId, resolution_notes: resolutionNotes }),
     });
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Unauthorized to resolve incidents.');
+    }
     return res.ok;
   } catch (err) {
-    return true; // Local simulation
+    if (err.message.includes('Unauthorized') || err.message.includes('Forbidden') || err.message.includes('Authentication')) {
+      throw err;
+    }
+    return true; // Local simulation when offline
   }
 }
 
@@ -158,7 +213,7 @@ export async function fetchForecast(zoneId, minutesAhead = 15) {
   try {
     const res = await fetch(`${API_BASE}/forecast`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ zone_id: zoneId, time_window_minutes: minutesAhead }),
     });
     if (res.ok) {
@@ -181,5 +236,108 @@ export async function fetchForecast(zoneId, minutesAhead = 15) {
     recommendation: zone.current_congestion_level === 'SEVERE'
       ? 'CRITICAL: Deploy traffic warden to clear parking bottleneck; extend green phase by 30s.'
       : 'ADVISORY: Steady commuter flow; keep monitoring entry ramps.'
+  };
+}
+
+export async function loginUser(email, password) {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || 'Invalid email or password.');
+  }
+  const user = data.user || { email, name: email.split('@')[0], role: data.role };
+  setAuthSession(data.access_token, user);
+  return { token: data.access_token, user, permissions: data.permissions };
+}
+
+export async function registerUser(name, email, password) {
+  const res = await fetch(`${API_BASE}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, email, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || 'Registration failed.');
+  }
+  return data;
+}
+
+export async function fetchUsers() {
+  try {
+    const res = await fetch(`${API_BASE}/auth/users`, {
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback when offline
+  }
+  return FALLBACK_USERS;
+}
+
+export async function updateUserRole(userId, role) {
+  try {
+    const res = await fetch(`${API_BASE}/auth/users/${userId}/role`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ role }),
+    });
+    if (res.ok) return await res.json();
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Admin permission required.');
+    }
+  } catch (err) {
+    if (err.message.includes('Admin') || err.message.includes('Forbidden') || err.message.includes('Authentication')) {
+      throw err;
+    }
+  }
+  return { id: userId, role };
+}
+
+export async function createZone(payload) {
+  try {
+    const res = await fetch(`${API_BASE}/zones`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) return await res.json();
+    const errData = await res.json().catch(() => ({}));
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      throw new Error(errData.detail || 'Failed to create zone.');
+    }
+  } catch (err) {
+    if (err.message && !err.message.includes('fetch')) throw err;
+  }
+  return {
+    id: Math.floor(Math.random() * 900) + 100,
+    ...payload,
+    current_congestion_level: 'LOW',
+    zone_tier: 'Mid-Ring',
+  };
+}
+
+export async function fetchSystemHealth() {
+  try {
+    const res = await fetch(`${API_BASE}/analytics/health`, {
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback
+  }
+  return {
+    status: 'OFFLINE_DEMO',
+    postgres_connected: false,
+    mongo_connected: false,
+    uptime_seconds: 0,
+    ml_weights: { signal: 0.35, spatial: 0.25, shock: 0.20, oracle: 0.20 },
   };
 }

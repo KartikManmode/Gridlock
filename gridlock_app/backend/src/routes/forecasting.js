@@ -1,20 +1,12 @@
 import express from 'express';
 import { ForecastingService } from '../services/forecastingService.js';
-import { AuthService } from '../services/authService.js';
+import { optionalAuth } from '../middleware/auth.js';
 import { mongo } from '../config/mongo.js';
 
 const router = express.Router();
 
-router.post('/forecast', async (req, res) => {
-  let userId = null;
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
-    const payload = AuthService.verifyToken(token);
-    if (payload) {
-      userId = payload.sub;
-    }
-  }
+router.post('/forecast', optionalAuth, async (req, res) => {
+  const userId = req.user ? req.user.sub : null;
 
   try {
     const forecast = await ForecastingService.generateForecast(req.body, userId);

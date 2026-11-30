@@ -4,7 +4,8 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'rec
 import { fetchForecast } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
-export const ZoneDrawer = ({ zone, onClose, onReportIncidentForZone }) => {
+export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportIncidentForZone }) => {
+  const isStaff = currentRole === 'operator' || currentRole === 'admin';
   const [forecast, setForecast] = useState(null);
   const [chartData, setChartData] = useState([]);
 
@@ -145,72 +146,88 @@ export const ZoneDrawer = ({ zone, onClose, onReportIncidentForZone }) => {
         </div>
       </div>
 
-      {/* SOTA v47 4-Expert Breakdown */}
-      <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/90 my-2 text-xs space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-slate-200 text-[11px] uppercase tracking-wider">SOTA v47 AI Brain</span>
-          <span className="text-[10px] font-mono text-sky-400">93.087% R² Ensemble</span>
-        </div>
-        {[
-          {
-            label: 'Signal (Diurnal)',
-            weight: 35,
-            score: Math.min(96, Math.max(38, (zone.current_congestion_level === 'SEVERE' ? 84 : zone.current_congestion_level === 'HIGH' ? 70 : zone.current_congestion_level === 'MEDIUM' ? 54 : 39) + ((zone.id * 3) % 9))),
-            color: 'bg-sky-500',
-          },
-          {
-            label: 'Spatial (Geo-Fourier)',
-            weight: 25,
-            score: Math.min(95, Math.max(35, (zone.zone_tier === 'Core City' ? 79 : zone.zone_tier === 'Mid-Ring' ? 63 : 46) + ((zone.id * 5) % 11))),
-            color: 'bg-indigo-500',
-          },
-          {
-            label: 'Shock (Anomaly)',
-            weight: 20,
-            score: Math.min(97, Math.max(28, (zone.current_congestion_level === 'SEVERE' ? 86 : zone.current_congestion_level === 'HIGH' ? 64 : 38) + ((zone.id * 7) % 10))),
-            color: 'bg-rose-500',
-          },
-          {
-            label: 'Oracle (Day 48 Lag)',
-            weight: 20,
-            score: Math.min(94, Math.max(36, Math.round((zone.capacity / 3500) * 55 + (zone.current_congestion_level === 'SEVERE' ? 34 : 22) + (zone.id % 7)))),
-            color: 'bg-emerald-500',
-          },
-        ].map((exp) => (
-          <div key={exp.label} className="space-y-1">
-            <div className="flex justify-between text-[10px] text-slate-400">
-              <span>{exp.label} <span className="text-slate-500">({exp.weight}%)</span></span>
-              <span className="font-mono text-slate-200">{exp.score}%</span>
+      {/* SOTA v47 4-Expert Breakdown (Staff Only) vs Commuter Advisory (Citizen) */}
+      {isStaff ? (
+        <>
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/90 my-2 text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-200 text-[11px] uppercase tracking-wider">SOTA v47 AI Brain</span>
+              <span className="text-[10px] font-mono text-sky-400">93.087% R² Ensemble</span>
             </div>
-            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-              <div className={`h-full rounded-full ${exp.color}`} style={{ width: `${exp.score}%` }} />
-            </div>
+            {[
+              {
+                label: 'Signal (Diurnal)',
+                weight: 35,
+                score: Math.min(96, Math.max(38, (zone.current_congestion_level === 'SEVERE' ? 84 : zone.current_congestion_level === 'HIGH' ? 70 : zone.current_congestion_level === 'MEDIUM' ? 54 : 39) + ((zone.id * 3) % 9))),
+                color: 'bg-sky-500',
+              },
+              {
+                label: 'Spatial (Geo-Fourier)',
+                weight: 25,
+                score: Math.min(95, Math.max(35, (zone.zone_tier === 'Core City' ? 79 : zone.zone_tier === 'Mid-Ring' ? 63 : 46) + ((zone.id * 5) % 11))),
+                color: 'bg-indigo-500',
+              },
+              {
+                label: 'Shock (Anomaly)',
+                weight: 20,
+                score: Math.min(97, Math.max(28, (zone.current_congestion_level === 'SEVERE' ? 86 : zone.current_congestion_level === 'HIGH' ? 64 : 38) + ((zone.id * 7) % 10))),
+                color: 'bg-rose-500',
+              },
+              {
+                label: 'Oracle (Day 48 Lag)',
+                weight: 20,
+                score: Math.min(94, Math.max(36, Math.round((zone.capacity / 3500) * 55 + (zone.current_congestion_level === 'SEVERE' ? 34 : 22) + (zone.id % 7)))),
+                color: 'bg-emerald-500',
+              },
+            ].map((exp) => (
+              <div key={exp.label} className="space-y-1">
+                <div className="flex justify-between text-[10px] text-slate-400">
+                  <span>{exp.label} <span className="text-slate-500">({exp.weight}%)</span></span>
+                  <span className="font-mono text-slate-200">{exp.score}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div className={`h-full rounded-full ${exp.color}`} style={{ width: `${exp.score}%` }} />
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {/* Physics / Pluviometer Context */}
-      <div className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/60 my-2 text-xs space-y-1.5">
-        <div className="flex items-center space-x-1.5 text-sky-400 font-semibold">
-          <CloudRain className="w-4 h-4" />
-          <span>Pluviometer Engine: Active</span>
-        </div>
-        <p className="text-[11px] text-slate-300 leading-relaxed">
-          {zone.zone_tier === 'Core City'
-            ? 'Rain Paradox Rule: Core City safety spacing active (-1.4% dampening applied to artery volume).'
-            : 'Rain Paradox Rule: Outer commuter mode-shift surge active (+5.0% boost applied).'}
-        </p>
-      </div>
+          {/* Physics / Pluviometer Context */}
+          <div className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/60 my-2 text-xs space-y-1.5">
+            <div className="flex items-center space-x-1.5 text-sky-400 font-semibold">
+              <CloudRain className="w-4 h-4" />
+              <span>Pluviometer Engine: Active</span>
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              {zone.zone_tier === 'Core City'
+                ? 'Rain Paradox Rule: Core City safety spacing active (-1.4% dampening applied to artery volume).'
+                : 'Rain Paradox Rule: Outer commuter mode-shift surge active (+5.0% boost applied).'}
+            </p>
+          </div>
 
-      {/* Operational Recommendation */}
-      {forecast && (
-        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 my-2 text-xs space-y-1">
-          <div className="flex items-center space-x-1.5 text-rose-400 font-semibold">
+          {/* Operational Recommendation */}
+          {forecast && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 my-2 text-xs space-y-1">
+              <div className="flex items-center space-x-1.5 text-rose-400 font-semibold">
+                <AlertCircle className="w-4 h-4" />
+                <span>Tactical Recommendation</span>
+              </div>
+              <p className="text-[11px] text-rose-200/90 leading-relaxed">
+                {forecast.recommendation}
+              </p>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 my-2 text-xs space-y-1.5">
+          <div className="flex items-center space-x-1.5 text-emerald-400 font-semibold">
             <AlertCircle className="w-4 h-4" />
-            <span>Tactical Recommendation</span>
+            <span>Commuter Travel Advisory</span>
           </div>
-          <p className="text-[11px] text-rose-200/90 leading-relaxed">
-            {forecast.recommendation}
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {zone.current_congestion_level === 'SEVERE' || zone.current_congestion_level === 'HIGH'
+              ? `Heavy delays expected around ${zone.junction_name}. Consider alternate ring-road routes or metro transit.`
+              : `Traffic is flowing smoothly through ${zone.junction_name} (${zone.zone_tier || 'Core City'}).`}
           </p>
         </div>
       )}
