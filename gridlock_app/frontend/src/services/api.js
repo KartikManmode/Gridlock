@@ -271,6 +271,31 @@ export async function registerUser(name, email, password) {
   return data;
 }
 
+export async function syncSession() {
+  const token = getAuthToken();
+  if (!token) return null;
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 401) {
+      clearAuthSession();
+      return null;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data.access_token && data.user) {
+        setAuthSession(data.access_token, data.user);
+        return data.user;
+      }
+    }
+  } catch {
+    // Keep existing session when backend is offline
+  }
+  return getStoredUser();
+}
+
 export async function fetchUsers() {
   try {
     const res = await fetch(`${API_BASE}/auth/users`, {

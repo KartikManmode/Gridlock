@@ -17,6 +17,7 @@ import {
   getStoredUser,
   getAuthToken,
   clearAuthSession,
+  syncSession,
   FALLBACK_KPIS,
   FALLBACK_ZONES,
   FALLBACK_INCIDENTS,
@@ -68,6 +69,11 @@ export function App() {
 
   useEffect(() => {
     loadData();
+    if (getAuthToken()) {
+      syncSession().then((freshUser) => {
+        setCurrentUser(freshUser);
+      });
+    }
   }, []);
 
   const showError = (msg) => {
