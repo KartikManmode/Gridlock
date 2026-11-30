@@ -181,15 +181,15 @@ export const MapLibreHeatmap = ({
     try {
       const features = map.querySourceFeatures('openmaptiles', {
         sourceLayer: 'transportation',
-        filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false],
+        filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'], true, false],
       });
 
       const currentZones = zonesRef.current;
       const cache = roadCacheRef.current;
 
-      // Bangalore city bounding box
-      const MIN_LON = 77.46, MAX_LON = 77.80;
-      const MIN_LAT = 12.82, MAX_LAT = 13.09;
+      // Wide Greater Bangalore city bounding box
+      const MIN_LON = 77.38, MAX_LON = 77.86;
+      const MIN_LAT = 12.74, MAX_LAT = 13.18;
 
       for (const f of features) {
         const geom = f.geometry;
@@ -239,11 +239,28 @@ export const MapLibreHeatmap = ({
         }
       }
 
-      // Accumulate up to 12,000 unique Bangalore road segments so zooming never loses roads
+      // Spatially bucket roads across a 12x12 Greater Bangalore grid for dense, city-wide coverage
       if (cache.size > 0) {
-        const allRoads = Array.from(cache.values());
-        allRoads.sort((a, b) => (a.priority - b.priority) || (a.dist - b.dist));
-        realRoadsRef.current = allRoads.slice(0, 12000);
+        const GRID_N = 12;
+        const MAX_PER_CELL = 350;
+        const buckets = new Map();
+
+        for (const road of cache.values()) {
+          const [lon, lat] = road.mid;
+          const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((lon - MIN_LON) / (MAX_LON - MIN_LON)) * GRID_N)));
+          const gy = Math.min(GRID_N - 1, Math.max(0, Math.floor(((lat - MIN_LAT) / (MAX_LAT - MIN_LAT)) * GRID_N)));
+          const cellKey = `${gx},${gy}`;
+          if (!buckets.has(cellKey)) buckets.set(cellKey, []);
+          buckets.get(cellKey).push(road);
+        }
+
+        const balanced = [];
+        for (const cellRoads of buckets.values()) {
+          cellRoads.sort((a, b) => a.priority - b.priority);
+          balanced.push(...cellRoads.slice(0, MAX_PER_CELL));
+        }
+
+        realRoadsRef.current = balanced.slice(0, 20000);
         tripsDataRef.current = buildTrafficTrips();
       }
     } catch {
@@ -372,11 +389,11 @@ export const MapLibreHeatmap = ({
       getPath: d => d.path,
       getTimestamps: d => d.timestamps,
       getColor: d => d.color,
-      opacity: 0.92,
-      widthMinPixels: 1.8,
+      opacity: 0.95,
+      widthMinPixels: 2.2,
       capRounded: true,
       jointRounded: true,
-      trailLength: 220,
+      trailLength: 260,
       currentTime,
     });
 
@@ -850,11 +867,6 @@ export const MapLibreHeatmap = ({
           <Box className="w-3.5 h-3.5" />
           <span>{is3D ? '3D City' : '2D Flat'}</span>
         </button>
-
-        <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 text-slate-400 text-xs border border-slate-800 backdrop-blur">
-          <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="font-mono text-[11px]">deck.gl 3D · SOTA v47</span>
-        </div>
       </div>
 
       {/* Rich Hover Tooltip */}
@@ -904,32 +916,6 @@ export const MapLibreHeatmap = ({
           </div>
         );
       })()}
-
-      {/* Compact Floating Legend (Bottom Left, never collides with Triage Panel) */}
-      <div className="absolute bottom-6 left-4 z-10 px-3 py-2.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-xl shadow-2xl text-[11px] space-y-1.5">
-        <div className="flex items-center space-x-1.5 font-semibold text-slate-200 text-[10px] uppercase tracking-wider mb-1">
-          <Layers className="w-3.5 h-3.5 text-sky-400" />
-          <span>Congestion</span>
-        </div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
-          <div className="flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm shadow-red-500/60" />
-            <span className="text-slate-300">Severe &gt;75%</span>
-          </div>
-          <div className="flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-sm shadow-orange-500/60" />
-            <span className="text-slate-300">High 55%+</span>
-          </div>
-          <div className="flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 shadow-sm shadow-yellow-400/60" />
-            <span className="text-slate-300">Med 35%+</span>
-          </div>
-          <div className="flex items-center space-x-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/60" />
-            <span className="text-slate-300">Low &lt;35%</span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 };

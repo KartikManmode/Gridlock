@@ -46,7 +46,7 @@ export const TimeSlider = ({ slotIndex, onSlotChange }) => {
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-1.5 px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-sky-400 font-mono font-bold text-sm">
             <Clock className="w-4 h-4 text-sky-400" />
-            <span>Day 49 · {timeString}</span>
+            <span>{timeString}</span>
           </div>
           <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${periodColor}`}>
             {periodTag}

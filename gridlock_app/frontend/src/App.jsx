@@ -7,6 +7,8 @@ import { IncidentModal } from './components/IncidentModal';
 import { OperatorTriagePanel } from './components/OperatorTriagePanel';
 import { AuthModal } from './components/AuthModal';
 import { AdminPanel } from './components/AdminPanel';
+import { ZoneSearchBar } from './components/ZoneSearchBar';
+import { CongestionLegend } from './components/CongestionLegend';
 import {
   fetchDashboardData,
   fetchZones,
@@ -180,6 +182,12 @@ export function App() {
           slotIndex={slotIndex}
         />
 
+        {/* Quick Junction Search & Fly-To Bar */}
+        <ZoneSearchBar
+          zones={zones}
+          onSelectZone={(zone) => setSelectedZone(zone)}
+        />
+
         {/* Operator Triage Board (Visible for Operator & Admin) */}
         {(currentRole === 'operator' || currentRole === 'admin') && (
           <OperatorTriagePanel
@@ -203,6 +211,9 @@ export function App() {
             setIsReportModalOpen(true);
           }}
         />
+
+        {/* Compact Bottom-Left Congestion Legend */}
+        <CongestionLegend />
 
         {/* 15-Minute Playback Slider (Docked at Bottom Center) */}
         <TimeSlider slotIndex={slotIndex} onSlotChange={setSlotIndex} />
