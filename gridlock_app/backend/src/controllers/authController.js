@@ -19,11 +19,16 @@ export class AuthController {
     }
   }
 
-  static me(req, res) {
+  static async me(req, res) {
     if (!req.user) {
       return res.status(401).json({ detail: 'Missing or invalid Bearer token.' });
     }
-    return res.json(req.user);
+    try {
+      const session = await AuthService.getFreshSession(req.user.sub);
+      return res.json(session);
+    } catch (err) {
+      return res.status(err.status || 401).json({ detail: err.message });
+    }
   }
 
   static async listUsers(req, res, next) {

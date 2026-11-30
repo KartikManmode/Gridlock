@@ -140,6 +140,30 @@ export class AuthService {
     };
   }
 
+  static async getFreshSession(userId) {
+    const user = await UserRepository.findById(userId);
+    if (!user) {
+      const err = new Error('User account not found.');
+      err.status = 401;
+      throw err;
+    }
+    const token = AuthService.generateToken(user.id, user.role, user.email);
+    const permissions = ROLE_PERMISSIONS[user.role] || [];
+    return {
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+      permissions,
+      access_token: token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    };
+  }
+
   static async listUsers() {
     return await UserRepository.listAll();
   }
