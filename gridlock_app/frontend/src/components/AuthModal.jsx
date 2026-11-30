@@ -1,33 +1,6 @@
 import { useState } from 'react';
-import { X, Shield, UserCheck, Users, LogIn, UserPlus, LogOut, Sparkles } from 'lucide-react';
+import { X, Shield, LogIn, UserPlus, LogOut } from 'lucide-react';
 import { loginUser, registerUser } from '../services/api';
-
-const DEMO_ACCOUNTS = [
-  {
-    role: 'citizen',
-    label: 'Citizen',
-    desc: 'Live heatmap, route congestion & chokepoint reporting',
-    email: 'citizen@gridlock.city',
-    password: 'Citizen@123',
-    badgeClass: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20',
-  },
-  {
-    role: 'operator',
-    label: 'Operator',
-    desc: 'Incident triage, officer dispatch & ML expert breakdown',
-    email: 'operator@gridlock.city',
-    password: 'Operator@123',
-    badgeClass: 'border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20',
-  },
-  {
-    role: 'admin',
-    label: 'Admin',
-    desc: 'Full control: zone creation, user roles & system health',
-    email: 'admin@gridlock.city',
-    password: 'Admin@123',
-    badgeClass: 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20',
-  },
-];
 
 export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogout }) => {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
@@ -47,37 +20,17 @@ export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogou
       if (mode === 'register') {
         await registerUser(name, email, password);
         const session = await loginUser(email, password);
-        onAuthSuccess({ ...session.user, isDemo: false });
+        onAuthSuccess(session.user);
       } else {
         const session = await loginUser(email, password);
-        onAuthSuccess({ ...session.user, isDemo: false });
+        onAuthSuccess(session.user);
       }
+      setName('');
+      setEmail('');
+      setPassword('');
       onClose();
     } catch (err) {
       setError(err.message || 'Authentication failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickDemo = async (demo) => {
-    setError('');
-    setLoading(true);
-    try {
-      // Try real backend login first
-      const session = await loginUser(demo.email, demo.password);
-      onAuthSuccess({ ...session.user, isDemo: false });
-      onClose();
-    } catch {
-      // Fallback to local demo session if backend is offline or demo user isn't seeded
-      onAuthSuccess({
-        id: demo.role === 'admin' ? 1 : demo.role === 'operator' ? 2 : 3,
-        name: `${demo.label} (Demo)`,
-        email: demo.email,
-        role: demo.role,
-        isDemo: true,
-      });
-      onClose();
     } finally {
       setLoading(false);
     }
@@ -93,68 +46,28 @@ export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogou
               <Shield className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">Gridlock Access & Roles</h3>
+              <h3 className="font-bold text-base text-white">Gridlock Account Sign In</h3>
               <p className="text-xs text-slate-400">
                 {currentUser
                   ? `Signed in as ${currentUser.name} (${currentUser.role})`
-                  : 'Sign in or switch demo persona'}
+                  : 'Sign in with Operator/Admin credentials or register as Citizen'}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Quick Persona Switch */}
-        <div className="mt-4">
-          <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Quick Persona Switch</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {DEMO_ACCOUNTS.map((demo) => {
-              const Icon = demo.role === 'admin' ? Shield : demo.role === 'operator' ? UserCheck : Users;
-              const isActive = currentUser?.role === demo.role;
-              return (
-                <button
-                  key={demo.role}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleQuickDemo(demo)}
-                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${demo.badgeClass} ${
-                    isActive ? 'ring-2 ring-white/40' : ''
-                  }`}
-                >
-                  <div className="flex items-center space-x-1.5 font-bold text-xs">
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{demo.label}</span>
-                  </div>
-                  <p className="text-[10px] opacity-80 mt-1 leading-tight">{demo.desc}</p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Divider */}
-        <div className="flex items-center my-4">
-          <div className="flex-1 h-px bg-slate-800" />
-          <span className="px-2.5 text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-            Or Account Credentials
-          </span>
-          <div className="flex-1 h-px bg-slate-800" />
-        </div>
-
         {/* Mode Tabs */}
-        <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs mb-3">
+        <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs mt-4 mb-3">
           <button
             type="button"
             onClick={() => { setMode('login'); setError(''); }}
-            className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
               mode === 'login' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -164,7 +77,7 @@ export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogou
           <button
             type="button"
             onClick={() => { setMode('register'); setError(''); }}
-            className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
               mode === 'register' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -201,7 +114,7 @@ export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogou
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="operator@gridlock.city"
+              placeholder="you@gridlock.city"
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-sky-500"
             />
           </div>

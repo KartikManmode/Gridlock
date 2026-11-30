@@ -15,6 +15,7 @@ import {
   dispatchOfficer,
   resolveIncident,
   getStoredUser,
+  getAuthToken,
   clearAuthSession,
   FALLBACK_KPIS,
   FALLBACK_ZONES,
@@ -22,7 +23,15 @@ import {
 } from './services/api';
 
 export function App() {
-  const [currentUser, setCurrentUser] = useState(() => getStoredUser());
+  const [currentUser, setCurrentUser] = useState(() => {
+    const token = getAuthToken();
+    const user = getStoredUser();
+    if (!token || !user || user.isDemo) {
+      clearAuthSession();
+      return null;
+    }
+    return user;
+  });
   const currentRole = currentUser?.role || 'citizen';
 
   const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM Morning Rush
