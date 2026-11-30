@@ -324,6 +324,22 @@ BANGALORE_ZONES = [
         "evening_peak": 17.6,
         "base_scale": 1.02,
     },
+    {
+        "id": 21,
+        "geohash": "qp02vj",
+        "junction_name": "Vijayanagar TTMC",
+        "latitude": 12.9716,
+        "longitude": 77.5407,
+        "capacity": 2300,
+        "tier": "Core City",
+        "road_type": "Transit Multi-modal Artery",
+        "lanes": 3,
+        "large_vehicles": "Allowed",
+        "landmark": "Vijayanagar Metro & Bus Terminal",
+        "morning_peak": 9.3,
+        "evening_peak": 18.8,
+        "base_scale": 1.05,
+    },
 ]
 
 def generate_bangalore_dataset():

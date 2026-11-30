@@ -65,6 +65,7 @@ export const FALLBACK_ZONES = [
   { id: 18, geohash: 'qp02sj', junction_name: 'Sarjapur Iblur Signal', latitude: 12.9196, longitude: 77.6612, capacity: 2600, current_congestion_level: 'SEVERE', zone_tier: 'Mid-Ring' },
   { id: 19, geohash: 'qp02bg', junction_name: 'Bannerghatta Meenakshi', latitude: 12.8772, longitude: 77.5955, capacity: 1800, current_congestion_level: 'MEDIUM', zone_tier: 'Periphery' },
   { id: 20, geohash: 'qp08py', junction_name: 'Peenya Industrial Hub', latitude: 13.0285, longitude: 77.5197, capacity: 2500, current_congestion_level: 'HIGH', zone_tier: 'Periphery' },
+  { id: 21, geohash: 'qp02vj', junction_name: 'Vijayanagar TTMC', latitude: 12.9716, longitude: 77.5407, capacity: 2300, current_congestion_level: 'HIGH', zone_tier: 'Core City' },
 ];
 
 export const FALLBACK_KPIS = {

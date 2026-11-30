@@ -83,6 +83,16 @@ async function runRealMLFlowTests() {
     console.log(`  09:00 -> Observed: ${p9.Observed}%, Predicted: ${p9.Predicted}% (Morning Rush Peak)`);
     console.log(`  18:00 -> Observed: ${p18.Observed}%, Predicted: ${p18.Predicted}% (Evening Rush Peak)`);
 
+    // 5. Verify Zone 21 (Vijayanagar) series
+    console.log('\n--- 5. Testing Newly Added Zone 21 (Vijayanagar TTMC) Series ---');
+    const vRes = await request('/api/forecast/series/21');
+    assert.strictEqual(vRes.status, 200);
+    assert.strictEqual(vRes.data.junction_name, 'Vijayanagar TTMC');
+    assert.strictEqual(vRes.data.geohash, 'qp02vj');
+    assert.strictEqual(vRes.data.points.length, 24);
+    console.log(`✓ Retrieved genuine 24h series for Zone 21 (${vRes.data.junction_name}):`);
+    console.log(`  09:00 Peak -> Observed: ${vRes.data.points[9].Observed}%, Predicted: ${vRes.data.points[9].Predicted}%`);
+
     console.log('\n============================================================');
     console.log('ALL REAL ML ENGINE & CONTINUOUS DATA STREAM TESTS PASSED!');
     console.log('============================================================\n');
