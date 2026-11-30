@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { db } from '../config/postgres.js';
 import { config } from '../config/env.js';
+import { UserRepository } from '../repositories/userRepository.js';
 
 export const UserRole = {
   ADMIN: 'admin',
@@ -84,26 +84,43 @@ export class AuthService {
     }
   }
 
-  static async registerUser({ name, email, password, role = UserRole.CITIZEN }) {
-    const existing = await db.fetchOne('SELECT id FROM users WHERE email = $1', [email]);
+  static async registerUser({ name, email, password, role = UserRole.CITIZEN }, requestUserRole = null) {
+    const existing = await UserRepository.findIdByEmail(email);
     if (existing) {
       throw new Error(`Email ${email} is already registered.`);
     }
 
-    const validRole = Object.values(UserRole).includes(role) ? role : UserRole.CITIZEN;
-    const passwordHash = AuthService.hashPassword(password);
+    // Public registration always creates a citizen account to prevent privilege escalation
+    let assignedRole = UserRole.CITIZEN;
+    if (role && Object.values(UserRole).includes(role)) {
+      if (role === UserRole.ADMIN || role === UserRole.OPERATOR) {
+        if (requestUserRole === UserRole.ADMIN) {
+          assignedRole = role;
+        } else {
+          assignedRole = UserRole.CITIZEN;
+        }
+      } else {
+        assignedRole = role;
+      }
+    }
 
-    const inserted = await db.fetchOne(
-      'INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id, name, email, role, created_at',
-      [name, email, passwordHash, validRole]
-    );
+    const passwordHash = AuthService.hashPassword(password);
+    const inserted = await UserRepository.create({
+      name,
+      email,
+      passwordHash,
+      role: assignedRole,
+    });
+
     return inserted;
   }
 
   static async loginUser({ email, password }) {
-    const user = await db.fetchOne('SELECT * FROM users WHERE email = $1', [email]);
+    const user = await UserRepository.findByEmail(email);
     if (!user || !AuthService.verifyPassword(password, user.password_hash)) {
-      throw new Error('Invalid email or password.');
+      const err = new Error('Invalid email or password.');
+      err.status = 401;
+      throw err;
     }
 
     const token = AuthService.generateToken(user.id, user.role, user.email);
@@ -124,19 +141,16 @@ export class AuthService {
   }
 
   static async listUsers() {
-    return await db.fetchAll(
-      'SELECT id, name, email, role, created_at FROM users ORDER BY created_at DESC'
-    );
+    return await UserRepository.listAll();
   }
 
   static async updateUserRole(userId, newRole) {
     if (!Object.values(UserRole).includes(newRole)) {
-      throw new Error(`Invalid role '${newRole}'. Must be one of: ${Object.values(UserRole).join(', ')}`);
+      throw new Error(
+        `Invalid role '${newRole}'. Must be one of: ${Object.values(UserRole).join(', ')}`
+      );
     }
-    const updated = await db.fetchOne(
-      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, name, email, role, created_at',
-      [newRole, userId]
-    );
+    const updated = await UserRepository.updateRole(userId, newRole);
     if (!updated) {
       throw new Error(`User with ID ${userId} not found.`);
     }
@@ -146,11 +160,15 @@ export class AuthService {
   static checkPermission(token, requiredPermission) {
     const payload = AuthService.verifyToken(token);
     if (!payload) {
-      throw new Error('Unauthorized or invalid token.');
+      const err = new Error('Unauthorized or invalid token.');
+      err.status = 401;
+      throw err;
     }
     const perms = ROLE_PERMISSIONS[payload.role] || [];
     if (!perms.includes(requiredPermission) && !perms.includes('admin:all')) {
-      throw new Error(`Forbidden: missing required permission '${requiredPermission}'.`);
+      const err = new Error(`Forbidden: missing required permission '${requiredPermission}'.`);
+      err.status = 403;
+      throw err;
     }
     return payload;
   }

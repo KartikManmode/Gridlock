@@ -1,4 +1,5 @@
-import { db } from '../config/postgres.js';
+import { SensorRepository } from '../repositories/sensorRepository.js';
+import { IncidentRepository } from '../repositories/incidentRepository.js';
 import { ZoneService } from './zoneService.js';
 
 export class LagExtractor {
@@ -6,14 +7,8 @@ export class LagExtractor {
     const zone = await ZoneService.getZoneMetadata(zoneId);
     const capacity = Math.max(1, zone.capacity || 2000);
 
-    // Query recent sensor records (D2)
-    const records = await db.fetchAll(
-      `SELECT vehicle_count, average_speed, weather_condition, recorded_at
-       FROM traffic_sensor_records
-       WHERE zone_id = $1
-       ORDER BY recorded_at DESC LIMIT 5`,
-      [zoneId]
-    );
+    // Query recent sensor records (D2) via Repository
+    const records = await SensorRepository.findLagsForZone(zoneId, 5);
 
     let lag15m = 0.35;
     let lag30m = 0.35;
@@ -26,12 +21,8 @@ export class LagExtractor {
       rollingMean = demands.reduce((acc, v) => acc + v, 0) / demands.length;
     }
 
-    // Query active incidents (D4) for shock impact
-    const activeIncidents = await db.fetchAll(
-      `SELECT id FROM incident_violations
-       WHERE zone_id = $1 AND status IN ('REPORTED', 'DISPATCHED')`,
-      [zoneId]
-    );
+    // Query active incidents (D4) via Repository
+    const activeIncidents = await IncidentRepository.findActiveByZone(zoneId);
 
     const dt = targetDt instanceof Date ? targetDt : new Date(targetDt);
 

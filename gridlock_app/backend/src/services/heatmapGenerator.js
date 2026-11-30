@@ -1,21 +1,8 @@
-import { db } from '../config/postgres.js';
+import { AnalyticsRepository } from '../repositories/analyticsRepository.js';
 
 export class HeatmapGenerator {
   static async generateHeatmapPoints() {
-    const query = `
-      SELECT z.id as zone_id, z.junction_name, z.geohash, z.latitude, z.longitude,
-             z.current_congestion_level,
-             COALESCE((
-                 SELECT predicted_volume FROM prediction_logs 
-                 WHERE zone_id = z.id ORDER BY created_at DESC LIMIT 1
-             ), 0.35) as latest_forecast_volume,
-             COALESCE((
-                 SELECT COUNT(id)::int FROM incident_violations 
-                 WHERE zone_id = z.id AND status IN ('REPORTED', 'DISPATCHED')
-             ), 0) as active_violations
-      FROM zones z
-    `;
-    const rows = await db.fetchAll(query);
+    const rows = await AnalyticsRepository.getHeatmapRawData();
 
     const levelWeights = {
       LOW: 0.25,

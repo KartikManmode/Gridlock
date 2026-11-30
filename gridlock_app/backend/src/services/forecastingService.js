@@ -1,5 +1,4 @@
-import { db } from '../config/postgres.js';
-import { mongo } from '../config/mongo.js';
+import { PredictionRepository } from '../repositories/predictionRepository.js';
 import { MLEngine } from '../ml_engine/inference.js';
 import { LagExtractor } from './lagExtractor.js';
 import { ZoneService } from './zoneService.js';
@@ -42,19 +41,20 @@ export class ForecastingService {
       recommendation = 'MODERATE: Normal commuter flow expected; monitor choke points.';
     }
 
-    // 4. Insert forecast record into D3 (prediction_logs in PostgreSQL)
-    const insertedLog = await db.fetchOne(
-      `INSERT INTO prediction_logs 
-       (zone_id, requested_by, target_timestamp, predicted_volume, congestion_index, model_confidence)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id`,
-      [req.zone_id, requestedByUserId, targetDt, predictedVolume, congestionIndex, confidence]
-    );
+    // 4. Insert forecast record into D3 (prediction_logs in PostgreSQL) via Repository
+    const insertedLog = await PredictionRepository.insertPostgresLog({
+      zoneId: req.zone_id,
+      requestedBy: requestedByUserId,
+      targetTimestamp: targetDt,
+      predictedVolume,
+      congestionIndex,
+      confidence,
+    });
 
-    // 5. Dual-persistence: Write high-resolution forecast document to MongoDB Atlas
+    // 5. Dual-persistence: Write high-resolution forecast document to MongoDB Atlas via Repository
     try {
-      if (await mongo.isConnected()) {
-        await mongo.insertPrediction({
+      if (await PredictionRepository.isMongoConnected()) {
+        await PredictionRepository.insertMongoDoc({
           zone_id: req.zone_id,
           geohash: zone.geohash,
           junction_name: zone.junction_name,
@@ -86,12 +86,37 @@ export class ForecastingService {
   }
 
   static async getRecentPredictions(limit = 50) {
-    return await db.fetchAll(
-      `SELECT p.*, z.junction_name, z.geohash, z.latitude, z.longitude
-       FROM prediction_logs p
-       JOIN zones z ON p.zone_id = z.id
-       ORDER BY p.created_at DESC LIMIT $1`,
-      [limit]
-    );
+    return await PredictionRepository.findRecentPostgresLogs(limit);
+  }
+
+  static async getAtlasRollouts(targetTimestamp = null) {
+    const isConnected = await PredictionRepository.isMongoConnected();
+    if (!isConnected) {
+      return { connected: false, count: 0, rollouts: [] };
+    }
+
+    let data;
+    if (targetTimestamp) {
+      data = await PredictionRepository.findMongoSlot(targetTimestamp);
+    } else {
+      data = await PredictionRepository.findRecentMongoDocs(50);
+    }
+
+    return { connected: true, count: data.length, rollouts: data };
+  }
+
+  static async getAtlasSeries(zoneId, limit = 96) {
+    const isConnected = await PredictionRepository.isMongoConnected();
+    if (!isConnected) {
+      return { connected: false, series: [] };
+    }
+
+    const series = await PredictionRepository.findMongoSeries(zoneId, limit);
+    return {
+      connected: true,
+      zone_id: zoneId,
+      count: series.length,
+      series,
+    };
   }
 }

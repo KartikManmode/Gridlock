@@ -1,5 +1,6 @@
-import { db } from '../config/postgres.js';
-import { ZoneService, CongestionLevel } from './zoneService.js';
+import { SensorRepository } from '../repositories/sensorRepository.js';
+import { ZoneRepository } from '../repositories/zoneRepository.js';
+import { CongestionLevel } from './zoneService.js';
 
 export class SensorService {
   static async ingestReading(record) {
@@ -10,13 +11,13 @@ export class SensorService {
       if (!record.geohash) {
         throw new Error('Must provide either zone_id or geohash.');
       }
-      zone = await ZoneService.getZoneByGeohash(record.geohash);
+      zone = await ZoneRepository.findByGeohash(record.geohash);
       if (!zone) {
         throw new Error(`No registered zone found for geohash '${record.geohash}'.`);
       }
       zoneId = zone.id;
     } else {
-      zone = await ZoneService.getZoneById(zoneId);
+      zone = await ZoneRepository.findById(zoneId);
       if (!zone) {
         throw new Error(`No registered zone found for ID ${zoneId}.`);
       }
@@ -24,13 +25,13 @@ export class SensorService {
 
     const weather = (record.weather_condition || 'CLEAR').toUpperCase();
 
-    // Insert sensor record into D2
-    const inserted = await db.fetchOne(
-      `INSERT INTO traffic_sensor_records (zone_id, vehicle_count, average_speed, weather_condition)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [zoneId, record.vehicle_count, record.average_speed, weather]
-    );
+    // Insert sensor record via Repository
+    const inserted = await SensorRepository.insertReading({
+      zoneId,
+      vehicleCount: record.vehicle_count,
+      averageSpeed: record.average_speed,
+      weatherCondition: weather,
+    });
 
     // Dynamic congestion level calculation
     const capacity = Math.max(1, zone.capacity || 2000);
@@ -45,17 +46,12 @@ export class SensorService {
       level = CongestionLevel.MEDIUM;
     }
 
-    await ZoneService.updateCongestionLevel(zoneId, level);
+    await ZoneRepository.updateCongestionLevel(zoneId, level);
 
     return inserted;
   }
 
   static async getRecentReadings(zoneId, limit = 20) {
-    return await db.fetchAll(
-      `SELECT * FROM traffic_sensor_records 
-       WHERE zone_id = $1 
-       ORDER BY recorded_at DESC LIMIT $2`,
-      [zoneId, limit]
-    );
+    return await SensorRepository.findRecentByZone(zoneId, limit);
   }
 }

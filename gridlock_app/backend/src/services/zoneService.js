@@ -1,4 +1,4 @@
-import { db } from '../config/postgres.js';
+import { ZoneRepository } from '../repositories/zoneRepository.js';
 import { decodeGeohash, classifyZoneTier } from '../utils/geospatial.js';
 
 export const CongestionLevel = {
@@ -10,15 +10,15 @@ export const CongestionLevel = {
 
 export class ZoneService {
   static async getAllZones() {
-    return await db.fetchAll('SELECT * FROM zones ORDER BY junction_name ASC');
+    return await ZoneRepository.findAll();
   }
 
   static async getZoneById(zoneId) {
-    return await db.fetchOne('SELECT * FROM zones WHERE id = $1', [zoneId]);
+    return await ZoneRepository.findById(zoneId);
   }
 
   static async getZoneByGeohash(geohash) {
-    return await db.fetchOne('SELECT * FROM zones WHERE geohash = $1', [geohash]);
+    return await ZoneRepository.findByGeohash(geohash);
   }
 
   static async createZone({ geohash, junction_name, latitude, longitude, capacity }) {
@@ -37,20 +37,18 @@ export class ZoneService {
 
     const tier = classifyZoneTier(lat, lon);
 
-    const inserted = await db.fetchOne(
-      `INSERT INTO zones (geohash, junction_name, latitude, longitude, capacity, current_congestion_level, zone_tier)
-       VALUES ($1, $2, $3, $4, $5, 'LOW', $6)
-       RETURNING *`,
-      [geohash, junction_name, lat, lon, capacity || 2000, tier]
-    );
-    return inserted;
+    return await ZoneRepository.create({
+      geohash,
+      junction_name,
+      latitude: lat,
+      longitude: lon,
+      capacity,
+      zone_tier: tier,
+    });
   }
 
   static async updateCongestionLevel(zoneId, level) {
-    await db.query(
-      'UPDATE zones SET current_congestion_level = $1 WHERE id = $2',
-      [level, zoneId]
-    );
+    await ZoneRepository.updateCongestionLevel(zoneId, level);
   }
 
   static async getZoneMetadata(zoneId) {
