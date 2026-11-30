@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node test/testBackend.js"
+    "test": "node test/testBackend.js && node test/testArchitecture.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

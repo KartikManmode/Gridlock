@@ -1,60 +1,37 @@
 import express from 'express';
-import { IncidentService } from '../services/incidentService.js';
-import { DispatchService } from '../services/dispatchService.js';
-import { optionalAuth, requireAuth, requirePermission } from '../middleware/auth.js';
+import { IncidentController } from '../controllers/incidentController.js';
+import { DispatchController } from '../controllers/dispatchController.js';
+import { optionalAuth } from '../middlewares/authenticate.js';
+import { checkPermission } from '../middlewares/authorize.js';
+import { validateBody, clampLimit } from '../middlewares/validate.js';
 
 const router = express.Router();
 
-router.post('/incidents', optionalAuth, async (req, res) => {
-  const userId = req.user ? req.user.sub : null;
+router.post(
+  '/incidents',
+  validateBody(['zone_id', 'violation_type']),
+  optionalAuth,
+  IncidentController.reportIncident
+);
 
-  try {
-    const incident = await IncidentService.reportViolation(req.body, userId);
-    return res.status(201).json({
-      status: 'REPORTED',
-      message: 'Incident violation registered successfully',
-      incident,
-    });
-  } catch (err) {
-    return res.status(400).json({ detail: err.message });
-  }
-});
+router.get(
+  '/incidents',
+  clampLimit(50, 100),
+  IncidentController.listIncidents
+);
 
-router.get('/incidents', async (req, res) => {
-  try {
-    const status = req.query.status_filter || null;
-    const limit = parseInt(req.query.limit, 10) || 50;
-    const incidents = await IncidentService.getIncidents(status, limit);
-    return res.json(incidents);
-  } catch (err) {
-    return res.status(500).json({ detail: err.message });
-  }
-});
+router.post(
+  '/dispatch',
+  checkPermission('dispatch:manage'),
+  validateBody(['incident_id', 'officer_badge_number']),
+  DispatchController.dispatchOfficer
+);
 
-router.post('/dispatch', requireAuth, requirePermission('dispatch:manage'), async (req, res) => {
-  try {
-    const dispatch = await DispatchService.dispatchUnit(req.body);
-    return res.status(201).json({
-      status: 'DISPATCHED',
-      message: `Officer ${req.body.officer_badge_number} dispatched to incident ${req.body.incident_id}`,
-      dispatch,
-    });
-  } catch (err) {
-    return res.status(400).json({ detail: err.message });
-  }
-});
-
-router.post('/dispatch/resolve', requireAuth, requirePermission('dispatch:manage'), async (req, res) => {
-  try {
-    await DispatchService.resolveIncident(req.body);
-    return res.json({
-      status: 'RESOLVED',
-      message: `Incident ${req.body.incident_id} successfully resolved.`,
-      incident_id: req.body.incident_id,
-    });
-  } catch (err) {
-    return res.status(400).json({ detail: err.message });
-  }
-});
+router.post(
+  '/dispatch/resolve',
+  checkPermission('dispatch:manage'),
+  validateBody(['incident_id']),
+  DispatchController.resolveIncident
+);
 
 export default router;

@@ -6,15 +6,27 @@ import zonesRouter from './routes/zones.js';
 import forecastingRouter from './routes/forecasting.js';
 import incidentsRouter from './routes/incidents.js';
 import analyticsRouter from './routes/analytics.js';
+import { errorHandler } from './middlewares/errorHandler.js';
+import { rateLimiter } from './middlewares/rateLimiter.js';
 
 export const app = express();
 
-app.use(cors({
-  origin: '*',
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['*'],
-}));
+// Security: Global rate limiter (500 requests per minute per IP)
+app.use(
+  rateLimiter({
+    windowMs: 60 * 1000,
+    max: 500,
+    message: 'Global rate limit exceeded. Please slow down your requests.',
+  })
+);
+
+app.use(
+  cors({
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  })
+);
 
 app.use(express.json());
 
@@ -30,7 +42,7 @@ app.get('/', (req, res) => {
   res.json({
     platform: 'Project Gridlock Traffic Forecasting System',
     status: 'OPERATIONAL',
-    stack: 'Node.js + Express 2.0',
+    stack: 'Node.js + Express 2.0 (Controller-Service-Repository Architecture)',
     architecture: {
       P1: '1.0 Authentication & RBAC',
       P2: '2.0 Zone & Sensor Management',
@@ -44,6 +56,12 @@ app.get('/', (req, res) => {
         'D3: Neon & MongoDB Atlas (prediction_logs / rollouts)',
         'D4: Neon PostgreSQL (incidents/dispatches)',
       ],
+      Layers: [
+        'Middlewares: Auth, RBAC, RateLimiter, Validator, ErrorHandler',
+        'Controllers: Auth, Zone, Sensor, Forecast, Incident, Dispatch, Analytics',
+        'Services: Business orchestration & ML pipeline execution',
+        'Repositories: Isolated SQL and Mongo data access',
+      ],
     },
     docs_url: '/api/analytics/dashboard',
   });
@@ -54,8 +72,5 @@ app.use((req, res) => {
   res.status(404).json({ detail: `Cannot ${req.method} ${req.url}` });
 });
 
-// Global error handler
-app.use((err, req, res, next) => {
-  console.error('[Unhandled Error]', err);
-  res.status(500).json({ detail: err.message || 'Internal Server Error' });
-});
+// Centralized error handler
+app.use(errorHandler);

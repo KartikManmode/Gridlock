@@ -1,69 +1,37 @@
 import express from 'express';
-import { ForecastingService } from '../services/forecastingService.js';
-import { optionalAuth } from '../middleware/auth.js';
-import { mongo } from '../config/mongo.js';
+import { ForecastingController } from '../controllers/forecastingController.js';
+import { optionalAuth } from '../middlewares/authenticate.js';
+import { clampLimit, validateBody } from '../middlewares/validate.js';
+import { rateLimiter } from '../middlewares/rateLimiter.js';
 
 const router = express.Router();
 
-router.post('/forecast', optionalAuth, async (req, res) => {
-  const userId = req.user ? req.user.sub : null;
-
-  try {
-    const forecast = await ForecastingService.generateForecast(req.body, userId);
-    return res.json(forecast);
-  } catch (err) {
-    return res.status(400).json({ detail: err.message });
-  }
+const forecastLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  message: 'Forecast rate limit exceeded. Please wait a moment before requesting more forecasts.',
 });
 
-router.get('/forecast/logs', async (req, res) => {
-  try {
-    const limit = parseInt(req.query.limit, 10) || 50;
-    const logs = await ForecastingService.getRecentPredictions(limit);
-    return res.json(logs);
-  } catch (err) {
-    return res.status(500).json({ detail: err.message });
-  }
-});
+router.post(
+  '/forecast',
+  forecastLimiter,
+  validateBody(['zone_id']),
+  optionalAuth,
+  ForecastingController.createForecast
+);
 
-router.get('/forecast/atlas-rollouts', async (req, res) => {
-  try {
-    const isConnected = await mongo.isConnected();
-    if (!isConnected) {
-      return res.json({ connected: false, count: 0, rollouts: [] });
-    }
-    const targetTimestamp = req.query.target_timestamp;
-    let data;
-    if (targetTimestamp) {
-      data = await mongo.getPredictionsForSlot(targetTimestamp);
-    } else {
-      const col = await mongo.getPredictionLogsCollection();
-      data = col ? await col.find({}, { projection: { _id: 0 } }).limit(50).toArray() : [];
-    }
-    return res.json({ connected: true, count: data.length, rollouts: data });
-  } catch (err) {
-    return res.status(500).json({ detail: err.message });
-  }
-});
+router.get(
+  '/forecast/logs',
+  clampLimit(50, 100),
+  ForecastingController.getForecastLogs
+);
 
-router.get('/forecast/atlas-series/:zone_id', async (req, res) => {
-  try {
-    const isConnected = await mongo.isConnected();
-    const zoneId = parseInt(req.params.zone_id, 10);
-    if (!isConnected) {
-      return res.json({ connected: false, series: [] });
-    }
-    const limit = parseInt(req.query.limit, 10) || 96;
-    const series = await mongo.getZoneForecastSeries(zoneId, limit);
-    return res.json({
-      connected: true,
-      zone_id: zoneId,
-      count: series.length,
-      series,
-    });
-  } catch (err) {
-    return res.status(500).json({ detail: err.message });
-  }
-});
+router.get('/forecast/atlas-rollouts', ForecastingController.getAtlasRollouts);
+
+router.get(
+  '/forecast/atlas-series/:zone_id',
+  clampLimit(96, 200),
+  ForecastingController.getAtlasSeries
+);
 
 export default router;
