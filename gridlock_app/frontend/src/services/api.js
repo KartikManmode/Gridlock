@@ -284,23 +284,16 @@ export async function fetchUsers() {
 }
 
 export async function updateUserRole(userId, role) {
-  try {
-    const res = await fetch(`${API_BASE}/auth/users/${userId}/role`, {
-      method: 'PATCH',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ role }),
-    });
-    if (res.ok) return await res.json();
-    if (res.status === 401 || res.status === 403) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || 'Admin permission required.');
-    }
-  } catch (err) {
-    if (err.message.includes('Admin') || err.message.includes('Forbidden') || err.message.includes('Authentication')) {
-      throw err;
-    }
+  const res = await fetch(`${API_BASE}/auth/users/${userId}/role`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ role }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `Failed to update role (HTTP ${res.status}).`);
   }
-  return { id: userId, role };
+  return data;
 }
 
 export async function createZone(payload) {
