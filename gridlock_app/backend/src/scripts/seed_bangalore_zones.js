@@ -21,6 +21,7 @@ const BANGALORE_ZONES = [
   [18, 'qp02sj', 'Sarjapur Iblur Signal', 12.9196, 77.6612, 2600, 'SEVERE', 'Mid-Ring'],
   [19, 'qp02bg', 'Bannerghatta Meenakshi', 12.8772, 77.5955, 1800, 'MEDIUM', 'Periphery'],
   [20, 'qp08py', 'Peenya Industrial Hub', 13.0285, 77.5197, 2500, 'HIGH', 'Periphery'],
+  [21, 'qp02vj', 'Vijayanagar TTMC', 12.9716, 77.5407, 2300, 'HIGH', 'Core City'],
 ];
 
 async function seed() {
