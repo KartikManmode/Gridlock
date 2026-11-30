@@ -1,57 +1,29 @@
 import { useEffect, useState } from 'react';
 import { X, TrendingUp, ShieldCheck, CloudRain, AlertCircle, ArrowUpRight } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import { fetchForecast } from '../services/api';
+import { fetchForecast, fetchZoneSeries } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
 export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportIncidentForZone }) => {
   const isStaff = currentRole === 'operator' || currentRole === 'admin';
   const [forecast, setForecast] = useState(null);
   const [chartData, setChartData] = useState([]);
+  const [isLoadingSeries, setIsLoadingSeries] = useState(false);
 
   useEffect(() => {
     if (!zone) return;
 
-    // Fetch SOTA forecast
+    // 1. Fetch live SOTA forecast with genuine expert breakdown
     fetchForecast(zone.id, 15).then(res => setForecast(res));
 
-    // Generate unique 24h curve per zone: Predicted vs Observed (Day 48 anchor)
-    const levelScale =
-      zone.current_congestion_level === 'SEVERE' ? 1.18 :
-      zone.current_congestion_level === 'HIGH' ? 1.02 :
-      zone.current_congestion_level === 'MEDIUM' ? 0.82 : 0.58;
-
-    const tierOffset =
-      zone.zone_tier === 'Core City' ? 0.14 :
-      zone.zone_tier === 'Mid-Ring' ? 0.10 : 0.06;
-
-    const morningShift = 8.4 + ((zone.id * 7) % 5) * 0.35;  // 8:25 AM - 9:50 AM
-    const eveningShift = 17.3 + ((zone.id * 5) % 6) * 0.35; // 5:18 PM - 7:05 PM
-    const eveningDominance = zone.zone_tier === 'Periphery' ? 1.18 : 1.08 + ((zone.id % 3) * 0.05);
-
-    const points = [];
-    for (let h = 0; h < 24; h++) {
-      const timeStr = `${h.toString().padStart(2, '0')}:00`;
-      const mPeak = Math.exp(-Math.pow(h - morningShift, 2) / (5 + (zone.id % 3)));
-      const ePeak = Math.exp(-Math.pow(h - eveningShift, 2) / (6.5 + (zone.id % 4)));
-      const middayBump = zone.zone_tier === 'Core City' ? 0.14 * Math.exp(-Math.pow(h - 13.5, 2) / 10) : 0.04;
-      const microNoise = Math.sin(h * 0.85 + zone.id * 1.7) * 0.035;
-
-      const rawObserved = tierOffset + middayBump + (0.58 * levelScale * Math.max(mPeak, ePeak * eveningDominance)) + microNoise;
-      const baseObserved = Math.max(0.06, Math.min(0.96, rawObserved));
-
-      // SOTA v47 prediction with Thermo-Spike stretch on peak hours
-      let predicted = baseObserved * (1 + Math.sin(h * 1.4 + zone.id * 0.9) * 0.055);
-      if (predicted > 0.40) predicted = Math.pow(predicted, 0.93);
-      predicted = Math.max(0.06, Math.min(0.98, predicted));
-
-      points.push({
-        time: timeStr,
-        Observed: parseFloat((baseObserved * 100).toFixed(1)),
-        Predicted: parseFloat((predicted * 100).toFixed(1)),
-      });
-    }
-    setChartData(points);
+    // 2. Fetch 100% genuine 24h observed vs predicted curve from ML Engine & Database
+    setIsLoadingSeries(true);
+    fetchZoneSeries(zone.id).then(points => {
+      if (points && points.length > 0) {
+        setChartData(points);
+      }
+      setIsLoadingSeries(false);
+    });
   }, [zone]);
 
   if (!zone) return null;
@@ -158,25 +130,25 @@ export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportInc
               {
                 label: 'Signal (Diurnal)',
                 weight: 35,
-                score: Math.min(96, Math.max(38, (zone.current_congestion_level === 'SEVERE' ? 84 : zone.current_congestion_level === 'HIGH' ? 70 : zone.current_congestion_level === 'MEDIUM' ? 54 : 39) + ((zone.id * 3) % 9))),
+                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.signal_expert * 100) : 35,
                 color: 'bg-sky-500',
               },
               {
                 label: 'Spatial (Geo-Fourier)',
                 weight: 25,
-                score: Math.min(95, Math.max(35, (zone.zone_tier === 'Core City' ? 79 : zone.zone_tier === 'Mid-Ring' ? 63 : 46) + ((zone.id * 5) % 11))),
+                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.spatial_expert * 100) : 25,
                 color: 'bg-indigo-500',
               },
               {
                 label: 'Shock (Anomaly)',
                 weight: 20,
-                score: Math.min(97, Math.max(28, (zone.current_congestion_level === 'SEVERE' ? 86 : zone.current_congestion_level === 'HIGH' ? 64 : 38) + ((zone.id * 7) % 10))),
+                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.shock_expert * 100) : 20,
                 color: 'bg-rose-500',
               },
               {
                 label: 'Oracle (Day 48 Lag)',
                 weight: 20,
-                score: Math.min(94, Math.max(36, Math.round((zone.capacity / 3500) * 55 + (zone.current_congestion_level === 'SEVERE' ? 34 : 22) + (zone.id % 7)))),
+                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.oracle_expert * 100) : 20,
                 color: 'bg-emerald-500',
               },
             ].map((exp) => (

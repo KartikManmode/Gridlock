@@ -41,4 +41,14 @@ export class ForecastingController {
       return res.status(500).json({ detail: err.message });
     }
   }
+
+  static async getZone24hCurve(req, res, next) {
+    try {
+      const zoneId = parseInt(req.params.zone_id, 10);
+      const curve = await ForecastingService.getZone24hCurve(zoneId);
+      return res.json(curve);
+    } catch (err) {
+      return res.status(500).json({ detail: err.message });
+    }
+  }
 }

@@ -220,23 +220,26 @@ export async function fetchForecast(zoneId, minutesAhead = 15) {
       return await res.json();
     }
   } catch (err) {
-    // Fallback
+    console.warn('[API] Failed to fetch live forecast from ML Engine:', err.message);
   }
+  return null;
+}
 
-  const zone = FALLBACK_ZONES.find(z => z.id === zoneId) || FALLBACK_ZONES[0];
-  return {
-    id: 1,
-    zone_id: zone.id,
-    junction_name: zone.junction_name,
-    target_timestamp: `+${minutesAhead} mins`,
-    predicted_volume: zone.current_congestion_level === 'SEVERE' ? 0.82 : 0.54,
-    congestion_index: zone.current_congestion_level === 'SEVERE' ? 82.0 : 54.0,
-    model_confidence: 0.9308,
-    congestion_level: zone.current_congestion_level,
-    recommendation: zone.current_congestion_level === 'SEVERE'
-      ? 'CRITICAL: Deploy traffic warden to clear parking bottleneck; extend green phase by 30s.'
-      : 'ADVISORY: Steady commuter flow; keep monitoring entry ramps.'
-  };
+export async function fetchZoneSeries(zoneId) {
+  try {
+    const res = await fetch(`${API_BASE}/forecast/series/${zoneId}`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && Array.isArray(data.points)) {
+        return data.points;
+      }
+    }
+  } catch (err) {
+    console.warn('[API] Failed to fetch real 24h series from ML Engine:', err.message);
+  }
+  return [];
 }
 
 export async function loginUser(email, password) {

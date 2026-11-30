@@ -34,4 +34,9 @@ router.get(
   ForecastingController.getAtlasSeries
 );
 
+router.get(
+  '/forecast/series/:zone_id',
+  ForecastingController.getZone24hCurve
+);
+
 export default router;
