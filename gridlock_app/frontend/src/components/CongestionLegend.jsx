@@ -14,10 +14,7 @@ export const CongestionLegend = () => {
         <span className="font-semibold text-slate-300 uppercase tracking-wider text-[10px]">
           Congestion Index
         </span>
-        <span className="flex items-center space-x-1 text-[10px] font-mono text-emerald-400">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>LIVE</span>
-        </span>
+        <span className="text-[10px] font-mono text-sky-400">D+1 FORECAST</span>
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-0.5">
         {LEGEND_ITEMS.map((item) => (

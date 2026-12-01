@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Clock } from 'lucide-react';
 import { Header } from './components/Header';
 import { MapLibreHeatmap } from './components/MapLibreHeatmap';
 import { TimeSlider } from './components/TimeSlider';
 import { ZoneDrawer } from './components/ZoneDrawer';
+import { DayForecastPanel } from './components/DayForecastPanel';
 import { IncidentModal } from './components/IncidentModal';
 import { OperatorTriagePanel } from './components/OperatorTriagePanel';
 import { AuthModal } from './components/AuthModal';
@@ -10,26 +12,30 @@ import { AdminPanel } from './components/AdminPanel';
 import { ZoneSearchBar } from './components/ZoneSearchBar';
 import { CongestionLegend } from './components/CongestionLegend';
 import {
-  fetchDashboardData,
-  fetchZones,
-  fetchIncidents,
-  reportIncident,
-  dispatchOfficer,
-  resolveIncident,
-  getStoredUser,
-  getAuthToken,
+  EMPTY_KPIS,
   clearAuthSession,
+  dispatchOfficer,
+  fetchDashboardData,
+  fetchDayEvaluation,
+  fetchDayForecast,
+  fetchIncidents,
+  fetchModelInfo,
+  fetchZones,
+  formatIstTimestamp,
+  getAuthToken,
+  getStoredUser,
+  getTomorrowIstDate,
+  getYesterdayIstDate,
+  reportIncident,
+  resolveIncident,
   syncSession,
-  FALLBACK_KPIS,
-  FALLBACK_ZONES,
-  FALLBACK_INCIDENTS,
 } from './services/api';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState(() => {
     const token = getAuthToken();
     const user = getStoredUser();
-    if (!token || !user || user.isDemo) {
+    if (!token || !user) {
       clearAuthSession();
       return null;
     }
@@ -37,11 +43,19 @@ export function App() {
   });
   const currentRole = currentUser?.role || 'citizen';
 
-  const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM Morning Rush
-  const [zones, setZones] = useState(FALLBACK_ZONES);
-  const [incidents, setIncidents] = useState(FALLBACK_INCIDENTS);
-  const [kpis, setKpis] = useState(FALLBACK_KPIS);
+  const [selectedDate, setSelectedDate] = useState(() => getTomorrowIstDate());
+  const [evalDate, setEvalDate] = useState(() => getYesterdayIstDate());
+  const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM IST
+
+  const [zones, setZones] = useState([]);
+  const [incidents, setIncidents] = useState([]);
+  const [kpis, setKpis] = useState(EMPTY_KPIS);
+  const [dayForecast, setDayForecast] = useState(null);
+  const [dayEvaluation, setDayEvaluation] = useState(null);
+  const [modelInfo, setModelInfo] = useState(null);
+
   const [selectedZone, setSelectedZone] = useState(null);
+  const [isMatrixOpen, setIsMatrixOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
@@ -49,28 +63,60 @@ export function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [toastError, setToastError] = useState('');
 
-  // Load initial data from backend (with graceful fallback)
-  const loadData = async () => {
+  const showError = (msg) => {
+    setToastError(msg);
+    setTimeout(() => setToastError(''), 5000);
+  };
+
+  const loadStaticData = async () => {
     setIsLoading(true);
     try {
-      const [dash, zList, incList] = await Promise.all([
+      const [dash, zList, incList, mInfo] = await Promise.all([
         fetchDashboardData(),
         fetchZones(),
         fetchIncidents(),
+        fetchModelInfo(),
       ]);
-
-      if (dash && dash.kpis) setKpis(dash.kpis);
-      if (zList && zList.length > 0) setZones(zList);
-      if (incList && incList.length > 0) setIncidents(incList);
+      if (dash?.kpis) setKpis(dash.kpis);
+      if (Array.isArray(zList)) setZones(zList);
+      if (Array.isArray(incList)) setIncidents(incList);
+      if (mInfo) setModelInfo(mInfo);
     } catch (err) {
-      console.warn('Backend connecting or offline; using local high-fidelity Bangalore data.');
+      showError(`Backend unavailable: ${err.message}`);
     } finally {
       setIsLoading(false);
     }
   };
 
+  const loadForecastForDate = async (dateStr) => {
+    try {
+      const res = await fetchDayForecast(dateStr);
+      setDayForecast(res);
+    } catch (err) {
+      showError(`Unable to load stored forecast for ${dateStr}: ${err.message}`);
+      setDayForecast(null);
+    }
+  };
+
+  const loadEvaluationForDate = async (dateStr) => {
+    try {
+      const res = await fetchDayEvaluation(dateStr);
+      setDayEvaluation(res);
+    } catch {
+      setDayEvaluation(null);
+    }
+  };
+
+  const refreshAll = async () => {
+    await Promise.all([
+      loadStaticData(),
+      loadForecastForDate(selectedDate),
+      loadEvaluationForDate(evalDate),
+    ]);
+  };
+
   useEffect(() => {
-    loadData();
+    loadStaticData();
     if (getAuthToken()) {
       syncSession().then((freshUser) => {
         setCurrentUser(freshUser);
@@ -78,10 +124,28 @@ export function App() {
     }
   }, []);
 
-  const showError = (msg) => {
-    setToastError(msg);
-    setTimeout(() => setToastError(''), 4000);
-  };
+  useEffect(() => {
+    loadForecastForDate(selectedDate);
+  }, [selectedDate]);
+
+  useEffect(() => {
+    loadEvaluationForDate(evalDate);
+  }, [evalDate]);
+
+  const forecastByZoneSlot = useMemo(() => {
+    const map = {};
+    for (const row of dayForecast?.forecasts || []) {
+      const zid = row.zone_id;
+      if (!map[zid]) map[zid] = {};
+      map[zid][Number(row.slot)] = row;
+    }
+    return map;
+  }, [dayForecast]);
+
+  const selectedZoneForecastSlots = useMemo(() => {
+    if (!selectedZone || !dayForecast?.forecasts) return [];
+    return dayForecast.forecasts.filter((r) => Number(r.zone_id) === Number(selectedZone.id));
+  }, [selectedZone, dayForecast]);
 
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
@@ -96,7 +160,6 @@ export function App() {
     setIsAdminPanelOpen(false);
   };
 
-  // Handle reporting violation
   const handleReportIncident = async (payload) => {
     const newInc = await reportIncident(payload);
     setIncidents((prev) => [newInc, ...prev]);
@@ -106,7 +169,6 @@ export function App() {
     }));
   };
 
-  // Handle officer dispatch
   const handleDispatchOfficer = async (incidentId, badgeNumber) => {
     try {
       await dispatchOfficer(incidentId, badgeNumber);
@@ -126,15 +188,12 @@ export function App() {
     }
   };
 
-  // Handle incident resolution
   const handleResolveIncident = async (incidentId) => {
     try {
       await resolveIncident(incidentId);
       setIncidents((prev) =>
         prev.map((inc) =>
-          inc.id === incidentId
-            ? { ...inc, status: 'RESOLVED' }
-            : inc
+          inc.id === incidentId ? { ...inc, status: 'RESOLVED' } : inc
         )
       );
       setKpis((prev) => ({
@@ -146,49 +205,128 @@ export function App() {
     }
   };
 
+  const latestActualsDate = dayForecast?.latest_actuals_date || dayEvaluation?.latest_actuals_date || 'None';
+  const issuedTimeLabel = dayForecast?.issued_at ? formatIstTimestamp(dayForecast.issued_at) : 'Not issued';
+  const effectiveModelSource = dayForecast?.model_source || modelInfo?.model_source || 'unavailable';
+  const effectiveModelVersion = dayForecast?.model_version || modelInfo?.model_version || 'unknown';
+  const isFallback = effectiveModelSource === 'fallback_baseline';
+  const isProvisional = Boolean(modelInfo?.provisional);
+  const isSyntheticOnly = Boolean(modelInfo?.synthetic_only);
+  const isStaleInput = Boolean(dayForecast?.stale_input);
+  const isDegradedInput = dayForecast?.input_quality === 'degraded';
+  const isDrift = Boolean(modelInfo?.drift_status?.drift_detected);
+  const isStalePipeline = Boolean(modelInfo?.stale_pipeline_warning);
+
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-950 overflow-hidden font-sans">
-      {/* Top Application Bar */}
       <Header
         currentRole={currentRole}
         currentUser={currentUser}
         onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onOpenAdminPanel={() => setIsAdminPanelOpen((prev) => !prev)}
         isAdminPanelOpen={isAdminPanelOpen}
+        selectedDate={selectedDate}
+        onDateChange={setSelectedDate}
+        isMatrixOpen={isMatrixOpen}
+        onToggleMatrix={() => setIsMatrixOpen((prev) => !prev)}
         kpis={kpis}
         onOpenReportModal={() => {
           setPreselectedZoneForReport(selectedZone || zones[0]);
           setIsReportModalOpen(true);
         }}
-        onRefresh={loadData}
+        onRefresh={refreshAll}
         isLoading={isLoading}
       />
 
+      {/* Data Freshness & Model Status Strip */}
+      <div className="min-h-8 px-4 py-1 bg-slate-900/95 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-[11px] z-20 shrink-0">
+        <div className="flex items-center space-x-2 text-slate-300">
+          <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span>
+            Latest actuals: <strong className="font-mono text-white">{latestActualsDate}</strong>;{' '}
+            forecast issued <strong className="font-mono text-white">{issuedTimeLabel}</strong>
+          </span>
+          {dayEvaluation?.overall_mae !== null && dayEvaluation?.overall_mae !== undefined && (
+            <span className="hidden md:inline text-slate-400">
+              · {evalDate} MAE: <strong className="font-mono text-emerald-400">{dayEvaluation.overall_mae.toFixed(4)}</strong>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center flex-wrap gap-1.5">
+          <span
+            className={`px-2 py-0.5 rounded font-mono font-semibold border ${
+              isFallback
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : effectiveModelSource === 'trained'
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                : 'bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+          >
+            {effectiveModelSource} ({effectiveModelVersion})
+          </span>
+
+          {dayForecast?.is_official && (
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
+              official
+            </span>
+          )}
+          {isProvisional && (
+            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-semibold">
+              provisional
+            </span>
+          )}
+          {isSyntheticOnly && (
+            <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 font-semibold">
+              synthetic-only
+            </span>
+          )}
+          {(isStaleInput || isDegradedInput) && (
+            <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-semibold">
+              <AlertTriangle className="w-3 h-3" />
+              <span>{isStaleInput ? 'stale_input' : 'input_quality=degraded'}</span>
+            </span>
+          )}
+          {isDrift && (
+            <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 font-semibold">
+              <AlertTriangle className="w-3 h-3" />
+              <span>drift_detected</span>
+            </span>
+          )}
+          {isStalePipeline && !isDrift && (
+            <span
+              className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold"
+              title={modelInfo?.stale_pipeline_reason || 'No recent daily run recorded'}
+            >
+              pipeline_stale
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* Error Toast */}
       {toastError && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-rose-950/90 border border-rose-500 text-rose-200 text-xs font-semibold shadow-xl">
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-rose-950/90 border border-rose-500 text-rose-200 text-xs font-semibold shadow-xl">
           {toastError}
         </div>
       )}
 
       {/* Main Map Workspace */}
-      <main className="relative flex-1 w-full h-[calc(100vh-4rem)] overflow-hidden">
-        {/* Full-bleed MapLibre GL Heatmap Canvas */}
+      <main className="relative flex-1 w-full overflow-hidden">
         <MapLibreHeatmap
           zones={zones}
           incidents={incidents}
           selectedZone={selectedZone}
           onSelectZone={setSelectedZone}
           slotIndex={slotIndex}
+          forecastByZoneSlot={forecastByZoneSlot}
         />
 
-        {/* Quick Junction Search & Fly-To Bar */}
         <ZoneSearchBar
           zones={zones}
           onSelectZone={(zone) => setSelectedZone(zone)}
         />
 
-        {/* Operator Triage Board (Visible for Operator & Admin) */}
         {(currentRole === 'operator' || currentRole === 'admin') && (
           <OperatorTriagePanel
             incidents={incidents}
@@ -201,9 +339,14 @@ export function App() {
           />
         )}
 
-        {/* Zone Details & Predicted vs Observed Chart Drawer */}
         <ZoneDrawer
           zone={selectedZone}
+          selectedDate={selectedDate}
+          evalDate={evalDate}
+          slotIndex={slotIndex}
+          zoneForecastSlots={selectedZoneForecastSlots}
+          dayForecastMeta={dayForecast}
+          modelInfo={modelInfo}
           currentRole={currentRole}
           onClose={() => setSelectedZone(null)}
           onReportIncidentForZone={(z) => {
@@ -212,13 +355,25 @@ export function App() {
           }}
         />
 
-        {/* Compact Bottom-Left Congestion Legend */}
         <CongestionLegend />
 
-        {/* 15-Minute Playback Slider (Docked at Bottom Center) */}
         <TimeSlider slotIndex={slotIndex} onSlotChange={setSlotIndex} />
 
-        {/* Violation Reporting Modal */}
+        <DayForecastPanel
+          isOpen={isMatrixOpen}
+          onClose={() => setIsMatrixOpen(false)}
+          selectedDate={selectedDate}
+          evalDate={evalDate}
+          zones={zones}
+          dayForecast={dayForecast}
+          dayEvaluation={dayEvaluation}
+          onEvalDateChange={setEvalDate}
+          onSelectZoneAndSlot={(z, slot) => {
+            setSelectedZone(z);
+            setSlotIndex(slot);
+          }}
+        />
+
         <IncidentModal
           isOpen={isReportModalOpen}
           onClose={() => setIsReportModalOpen(false)}
@@ -227,7 +382,6 @@ export function App() {
           onSubmit={handleReportIncident}
         />
 
-        {/* Account & Role Switcher Modal */}
         <AuthModal
           isOpen={isAuthModalOpen}
           onClose={() => setIsAuthModalOpen(false)}
@@ -236,7 +390,6 @@ export function App() {
           onLogout={handleLogout}
         />
 
-        {/* Admin Governance Console (Admin Only) */}
         {currentRole === 'admin' && (
           <AdminPanel
             isOpen={isAdminPanelOpen}

@@ -1,61 +1,28 @@
 # Project Gridlock: Polyglot Database Architecture
 
-This directory contains the production-grade database architecture for **Project Gridlock**, combining **PostgreSQL 16** (for relational entities) and **MongoDB 7.0** (for high-volume ML prediction telemetry).
+This directory contains the PostgreSQL 16 schema & migrations and MongoDB 7 GridFS registry layout for **Project Gridlock (v3 Day-Ahead)**.
 
 ---
 
-## 1. Quick Start
+## 1. Migrations (`database/migrations/`)
 
-### Start Databases (Docker Compose)
+1. [`001_phase1_sensor_schema.sql`](migrations/001_phase1_sensor_schema.sql) — Adds `temperature`, `source` (`synthetic`/`sensor`), and unique index `(zone_id, recorded_at)` on `traffic_sensor_records`.
+2. [`002_phase4_prediction_logs.sql`](migrations/002_phase4_prediction_logs.sql) — Legacy `prediction_logs` columns (`horizon_slots`, `model_source`, `model_version`).
+3. [`003_phase5_forecast_evaluation.sql`](migrations/003_phase5_forecast_evaluation.sql) — Creates `forecast_evaluation` (`eval_date`, `zone_id`, `horizon_bucket`, `sample_count`, `mae`, `bias`, `model_version`).
+4. [`004_v3_day_ahead_forecasts.sql`](migrations/004_v3_day_ahead_forecasts.sql) — Creates `daily_forecasts` (with unique partial index `uq_daily_forecasts_official_slot` on `(target_date, geohash, slot) WHERE is_official = TRUE`) and adds `rmse`, `model_source`, `eval_details` to `forecast_evaluation`.
+
+All migrations use `IF NOT EXISTS` / idempotent SQL and align with [`schema.sql`](schema.sql).
+
+### Deprecated Tables & Columns (Kept for Compatibility; Not Written by v3)
+- Table: `prediction_logs` (replaced by `daily_forecasts`)
+- Columns: `prediction_logs.target_timestamp`, `prediction_logs.horizon_slots`
+
+---
+
+## 2. Database Verification
+
 ```bash
-docker compose up -d
+psql "$DATABASE_URL" -f database/schema.sql
+for f in database/migrations/*.sql; do psql "$DATABASE_URL" -f "$f"; done
+node database/verify_database.js
 ```
-
-### Seed Both Databases (PostgreSQL + MongoDB)
-```bash
-./.venv/bin/python3 database/seed_database.py
-```
-
-### Run Verification & Health Checks
-```bash
-./.venv/bin/python3 database/verify_database.py
-```
-
----
-
-## 2. Database Partitioning & Schema Details
-
-```
-┌────────────────────────────────────────┐       ┌────────────────────────────────────────┐
-│        POSTGRESQL 16 (Port 5433)       │       │         MONGODB 7.0 (Port 27017)       │
-├────────────────────────────────────────┤       ├────────────────────────────────────────┤
-│ • users (RBAC: Admin, Operator, User)  │       │ • prediction_logs (4,800 Day 49 Docs)  │
-│ • zones (21 Bangalore geohash cells)   │       │ • model_registry (GridFS artifacts)    │
-│ • traffic_sensor_records (Telemetry)   │       │ • feature_snapshots (Weather, Paradox) │
-│ • incident_violations (Chokepoints)    │       │                                        │
-│ • enforcement_dispatches (1:1 Officer) │       │ Indexes: Compound (geohash + time),    │
-│                                        │       │          TTL 30-Day auto-purge         │
-└────────────────────────────────────────┘       └────────────────────────────────────────┘
-```
-
----
-
-## 3. Connection Credentials & Environment
-
-Defined in [`.env`](../.env) and [`.env.example`](../.env.example):
-
-| Database | Host | Port | Database Name | User | Password |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **PostgreSQL** | `localhost` | `5433` | `gridlock` | `gridlock_admin` | `gridlock_secret_2026` |
-| **MongoDB** | `localhost` | `27017` | `gridlock_predictions` | `mongo_admin` | `mongo_secret_2026` |
-
-*Note: Port 5433 is used for PostgreSQL to prevent port collisions with any pre-existing local PostgreSQL installations on port 5432.*
-
----
-
-## 4. Seeded Data Summary
-
-- **Users:** 3 accounts (`admin@gridlock.city`, `operator@gridlock.city`, `citizen@gridlock.city`) with PBKDF2 SHA-256 hashed passwords.
-- **Zones:** 50 real geohash cells matching `geohash_city_zones.csv`.
-- **Incidents & Dispatches:** Pre-populated chokepoints and officer badge dispatches (`KA-TP-1042`).
-- **ML Predictions:** 4,800 multi-horizon prediction rollout documents (50 zones $\times$ 96 15-minute time slots across Day 49) with 4-expert contributions and Pluviometer context flags.

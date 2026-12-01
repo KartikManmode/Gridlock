@@ -8,6 +8,7 @@ export const Tactical2DMap = ({
   selectedZone,
   onSelectZone,
   slotIndex,
+  forecastByZoneSlot = {},
   webglDisabledReason: _webglDisabledReason,
 }) => {
   const containerRef = useRef(null);
@@ -35,10 +36,10 @@ export const Tactical2DMap = ({
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
-  // Compute bounding box of all zones
+  // Compute bounding box of all zones (default Bangalore corridor)
   const bbox = useMemo(() => {
     if (!zones || zones.length === 0) {
-      return { minLon: 90.64, maxLon: 90.89, minLat: -5.49, maxLat: -5.42 };
+      return { minLon: 77.50, maxLon: 77.76, minLat: 12.84, maxLat: 13.05 };
     }
     let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
     zones.forEach((z) => {
@@ -74,23 +75,19 @@ export const Tactical2DMap = ({
     };
   };
 
-  // Diurnal multiplier based on 15-minute slotIndex
+  // Read stored forecast for `(zone, slotIndex)` or fall back cleanly to zone baseline
   const getSlotCongestion = (baseLevel, zoneId) => {
-    const hour = (slotIndex * 15) / 60;
-    const mPeak = Math.exp(-Math.pow(hour - 9.0, 2) / (2 * 1.8 * 1.8));
-    const ePeak = Math.exp(-Math.pow(hour - 18.5, 2) / (2 * 2.2 * 2.2));
-    const timeFactor = 0.2 + 0.8 * Math.max(mPeak, ePeak * 1.15);
-
-    const baseBias = baseLevel === 'SEVERE' ? 0.2 : baseLevel === 'HIGH' ? 0.1 : 0.0;
-    const zoneSeed = ((zoneId * 17) % 10) / 50;
-    const finalVolume = Math.min(1.0, Math.max(0.08, timeFactor + zoneSeed + baseBias));
-
-    let level = 'LOW';
-    if (finalVolume >= 0.75) level = 'SEVERE';
-    else if (finalVolume >= 0.55) level = 'HIGH';
-    else if (finalVolume >= 0.35) level = 'MEDIUM';
-
-    return { level, volume: parseFloat(finalVolume.toFixed(3)) };
+    const stored = forecastByZoneSlot?.[zoneId]?.[slotIndex];
+    if (stored && stored.predicted !== undefined && stored.predicted !== null) {
+      const vol = Math.min(1.0, Math.max(0.02, Number(stored.predicted)));
+      let level = 'LOW';
+      if (vol >= 0.75) level = 'SEVERE';
+      else if (vol >= 0.55) level = 'HIGH';
+      else if (vol >= 0.35) level = 'MEDIUM';
+      return { level, volume: parseFloat(vol.toFixed(3)), hasStored: true };
+    }
+    const baseVol = baseLevel === 'SEVERE' ? 0.85 : baseLevel === 'HIGH' ? 0.65 : baseLevel === 'MEDIUM' ? 0.45 : 0.20;
+    return { level: baseLevel || 'LOW', volume: baseVol, hasStored: false };
   };
 
   // Pan and drag handlers
@@ -231,7 +228,7 @@ export const Tactical2DMap = ({
 
           {/* Zones Polygons Layer */}
           {zones.map((zone) => {
-            const rawCoords = geohashToPolygonCoordinates(zone.geohash)[0];
+            const rawCoords = geohashToPolygonCoordinates(zone.geohash, zone.latitude, zone.longitude)[0];
             const projectedPoints = rawCoords.map(([lon, lat]) => {
               const pt = project(lon, lat);
               return `${pt.x},${pt.y}`;
