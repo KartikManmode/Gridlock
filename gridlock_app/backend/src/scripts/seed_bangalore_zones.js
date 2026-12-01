@@ -25,7 +25,7 @@ const BANGALORE_ZONES = [
 ];
 
 async function seed() {
-  console.log('Seeding 20 canonical Bangalore major zones into PostgreSQL...');
+  console.log('Seeding 21 canonical Bangalore major zones into PostgreSQL...');
   try {
     await db.query('BEGIN;');
 
@@ -43,7 +43,7 @@ async function seed() {
     }
 
     await db.query('COMMIT;');
-    console.log('✓ Successfully reset and inserted 20 Bangalore major zones.');
+    console.log('✓ Successfully reset and inserted 21 Bangalore major zones.');
 
     const res = await db.query('SELECT id, geohash, junction_name, latitude, longitude, capacity, current_congestion_level FROM zones ORDER BY id ASC;');
     console.log(`\n--- Verified ${res.rows.length} Zones in Database ---`);

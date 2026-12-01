@@ -2,6 +2,7 @@ import express from 'express';
 import { ZoneController } from '../controllers/zoneController.js';
 import { SensorController } from '../controllers/sensorController.js';
 import { checkPermission } from '../middlewares/authorize.js';
+import { requireSensorKey } from '../middlewares/sensorAuth.js';
 import { validateBody, clampLimit } from '../middlewares/validate.js';
 
 const router = express.Router();
@@ -21,6 +22,12 @@ router.post(
   '/sensors/stream',
   validateBody(['vehicle_count', 'average_speed']),
   SensorController.streamReading
+);
+
+router.post(
+  '/sensors/readings',
+  requireSensorKey,
+  SensorController.ingestReadings
 );
 
 router.get(

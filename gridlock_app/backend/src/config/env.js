@@ -32,4 +32,6 @@ export const config = {
   MONGODB_URI: process.env.MONGODB_URI || '',
   JWT_SECRET: process.env.JWT_SECRET || 'gridlock-secret-traffic-forecasting-token-key-2026',
   SALT: process.env.SALT || 'gridlock_salt_secure_2026',
+  SENSOR_API_KEY: process.env.SENSOR_API_KEY || '',
+  SIMULATION_MODE: process.env.SIMULATION_MODE === 'true',
 };
