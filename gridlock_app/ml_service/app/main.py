@@ -8,9 +8,13 @@ import resource
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 from app.features import IST
 from app.inference import ModelPredictor

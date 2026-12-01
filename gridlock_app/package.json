@@ -10,5 +10,8 @@
     "test:backend": "npm test --prefix backend",
     "build:frontend": "npm run build --prefix frontend",
     "db:verify": "node database/verify_database.js"
+  },
+  "dependencies": {
+    "nodemon": "^3.1.14"
   }
 }
