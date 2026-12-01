@@ -155,9 +155,15 @@ export class DataStreamEngine {
    * Plays a single 15-minute slot from the latest synthetic week, date-shifted
    * to the current wall-clock IST timestamp and tagged source='synthetic'.
    */
-  static async evaluateAndStreamSlot(targetDate = new Date()) {
+  static async evaluateAndStreamSlot(targetDate = new Date(), legacyMinute = null) {
     this.loadDataset();
-    const { hour, minute, dow, hhmm, slotIso } = toIstSlot(targetDate);
+    let effectiveDate = targetDate;
+    if (typeof targetDate === 'number') {
+      const base = toIstSlot(new Date());
+      const min = legacyMinute !== null ? legacyMinute : 0;
+      effectiveDate = new Date(`${base.year}-${String(base.month).padStart(2, '0')}-${String(base.day).padStart(2, '0')}T${String(targetDate).padStart(2, '0')}:${String(min).padStart(2, '0')}:00+05:30`);
+    }
+    const { hour, minute, dow, hhmm, slotIso } = toIstSlot(effectiveDate);
     const zones = await ZoneService.getAllZones();
     const results = [];
 

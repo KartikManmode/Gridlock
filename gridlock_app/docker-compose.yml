@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gridlock
+      POSTGRES_USER: gridlock_admin
+      POSTGRES_PASSWORD: gridlock_dev_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridlock_admin -d gridlock"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongo_admin
+      MONGO_INITDB_ROOT_PASSWORD: mongo_dev_password
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ml_service:
+    build:
+      context: ./ml_service
+      dockerfile: Dockerfile
+    environment:
+      ENV: development
+      PORT: 8001
+      ML_INTERNAL_KEY: local-dev-ml-key
+      MONGODB_URI: mongodb://mongo_admin:mongo_dev_password@mongo:27017/gridlock_predictions?authSource=admin
+      DATABASE_URL: postgresql://gridlock_admin:gridlock_dev_password@postgres:5432/gridlock
+    ports:
+      - "8001:8001"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 8000
+      DATABASE_URL: postgresql://gridlock_admin:gridlock_dev_password@postgres:5432/gridlock
+      MONGODB_URI: mongodb://mongo_admin:mongo_dev_password@mongo:27017/gridlock_predictions?authSource=admin
+      JWT_SECRET: local-dev-jwt-secret
+      SALT: local-dev-salt
+      SENSOR_API_KEY: local-dev-sensor-key
+      ML_SERVICE_URL: http://ml_service:8001
+      ML_INTERNAL_KEY: local-dev-ml-key
+      SIMULATION_MODE: "false"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      ml_service:
+        condition: service_healthy
