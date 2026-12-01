@@ -54,7 +54,6 @@ export const config = {
   JWT_SECRET: jwtSecret || crypto.randomBytes(32).toString('hex'),
   SALT: salt || crypto.randomBytes(16).toString('hex'),
   SENSOR_API_KEY: process.env.SENSOR_API_KEY || '',
-  SIMULATION_MODE: process.env.SIMULATION_MODE === 'true',
   ML_SERVICE_URL: (process.env.ML_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, ''),
   ML_INTERNAL_KEY: process.env.ML_INTERNAL_KEY || '',
   CORS_ORIGIN: parseCorsOrigins(process.env.CORS_ORIGIN),

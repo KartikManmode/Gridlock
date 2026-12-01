@@ -4,10 +4,13 @@ import { fileURLToPath } from 'url';
 import { SensorRepository } from '../repositories/sensorRepository.js';
 import { ZoneRepository } from '../repositories/zoneRepository.js';
 import { CongestionLevel } from './zoneService.js';
+import { toIstSlot } from '../utils/istTime.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const QUARANTINE_PATH = path.resolve(__dirname, '../../../data/quarantine/rejected_readings.jsonl');
+const EXPECTED_SLOTS_PER_DAY = 96;
+const DEGRADED_COMPLETENESS_THRESHOLD = 0.95;
 
 function computeCongestionLevel(occupancyRatio) {
   if (occupancyRatio >= 0.90) return CongestionLevel.SEVERE;
@@ -20,9 +23,10 @@ function recordQuarantine(rejectedItems) {
   if (!rejectedItems || rejectedItems.length === 0) return;
   try {
     fs.mkdirSync(path.dirname(QUARANTINE_PATH), { recursive: true });
-    const lines = rejectedItems
-      .map((item) => JSON.stringify({ quarantined_at: new Date().toISOString(), ...item }))
-      .join('\n') + '\n';
+    const lines =
+      rejectedItems
+        .map((item) => JSON.stringify({ quarantined_at: new Date().toISOString(), ...item }))
+        .join('\n') + '\n';
     fs.appendFileSync(QUARANTINE_PATH, lines, 'utf8');
   } catch (err) {
     console.warn('[SensorService] Could not write quarantine log:', err.message);
@@ -30,7 +34,46 @@ function recordQuarantine(rejectedItems) {
 }
 
 /**
- * Pure validation helper for batch sensor readings.
+ * Parse canonical CSV text (ts,geohash,demand,vehicle_count,temperature,weather,source)
+ * into reading objects suitable for validateSensorBatch.
+ */
+export function parseDailyCsv(csvText) {
+  if (typeof csvText !== 'string' || !csvText.trim()) {
+    throw new Error('CSV payload must be a non-empty string.');
+  }
+  const lines = csvText.trim().split(/\r?\n/);
+  if (lines.length < 2) {
+    throw new Error('CSV payload must include header and at least one data row.');
+  }
+  const headers = lines[0].split(',').map((h) => h.trim());
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const cols = line.split(',');
+    const obj = {};
+    for (let c = 0; c < headers.length; c++) {
+      obj[headers[c]] = cols[c] !== undefined ? cols[c].trim() : undefined;
+    }
+    if (obj.vehicle_count !== undefined && obj.vehicle_count !== '') {
+      obj.vehicle_count = Number(obj.vehicle_count);
+    }
+    if (obj.demand !== undefined && obj.demand !== '') {
+      obj.demand = Number(obj.demand);
+    }
+    if (obj.temperature !== undefined && obj.temperature !== '') {
+      obj.temperature = Number(obj.temperature);
+    }
+    if (obj.average_speed !== undefined && obj.average_speed !== '') {
+      obj.average_speed = Number(obj.average_speed);
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+/**
+ * Pure validation helper for daily batch readings.
  * Never silently repairs bad rows: rejects unknown geohashes, off-grid
  * timestamps, future timestamps, and out-of-range demand/vehicle_count.
  */
@@ -67,7 +110,6 @@ export function validateSensorBatch(rows, zonesByGeohash, nowMs = Date.now()) {
       continue;
     }
 
-    // 15-minute grid check (IST is UTC+05:30, which aligns identically on 15-min boundaries)
     const dt = new Date(parsedMs);
     if (dt.getUTCMinutes() % 15 !== 0 || dt.getUTCSeconds() !== 0 || dt.getUTCMilliseconds() !== 0) {
       rejected.push({
@@ -157,6 +199,7 @@ export function validateSensorBatch(rows, zonesByGeohash, nowMs = Date.now()) {
       zoneId: zone.id,
       geohash,
       recordedAt: dt.toISOString(),
+      istDate: toIstSlot(dt).dateStr,
       vehicleCount,
       averageSpeed: speedVal,
       weatherCondition,
@@ -170,51 +213,9 @@ export function validateSensorBatch(rows, zonesByGeohash, nowMs = Date.now()) {
 }
 
 export class SensorService {
-  static async ingestReading(record) {
-    let zoneId = record.zone_id;
-    let zone = null;
-
-    if (!zoneId) {
-      if (!record.geohash) {
-        throw new Error('Must provide either zone_id or geohash.');
-      }
-      zone = await ZoneRepository.findByGeohash(record.geohash);
-      if (!zone) {
-        throw new Error(`No registered zone found for geohash '${record.geohash}'.`);
-      }
-      zoneId = zone.id;
-    } else {
-      zone = await ZoneRepository.findById(zoneId);
-      if (!zone) {
-        throw new Error(`No registered zone found for ID ${zoneId}.`);
-      }
-    }
-
-    const weather = (record.weather_condition || record.weather || 'Sunny').toString().trim();
-    const recordedAt = record.ts || record.recorded_at || null;
-    const temperature = record.temperature !== undefined ? Number(record.temperature) : 26.5;
-    const source = record.source === 'synthetic' ? 'synthetic' : 'sensor';
-
-    const inserted = await SensorRepository.insertReading({
-      zoneId,
-      vehicleCount: record.vehicle_count,
-      averageSpeed: record.average_speed,
-      weatherCondition: weather,
-      recordedAt,
-      temperature,
-      source,
-    });
-
-    const capacity = Math.max(1, zone.capacity || 2000);
-    const occupancyRatio = record.vehicle_count / capacity;
-    await ZoneRepository.updateCongestionLevel(zoneId, computeCongestionLevel(occupancyRatio));
-
-    return inserted;
-  }
-
-  static async ingestReadingsBatch(rows, nowMs = Date.now()) {
+  static async ingestDailyBatch(rows, { expectedDate = null, nowMs = Date.now() } = {}) {
     if (!Array.isArray(rows) || rows.length === 0) {
-      throw new Error('Request body must be a non-empty array or { readings: [...] }.');
+      throw new Error('Request body must contain a non-empty readings array.');
     }
 
     const zones = await ZoneRepository.findAll();
@@ -223,15 +224,22 @@ export class SensorService {
     const { accepted, rejected } = validateSensorBatch(rows, zonesByGeohash, nowMs);
 
     if (rejected.length > 0) {
-      console.warn(`[SensorService] Quarantined ${rejected.length} invalid sensor reading(s).`);
+      console.warn(`[SensorService] Quarantined ${rejected.length} invalid daily batch reading(s).`);
       recordQuarantine(rejected);
     }
 
     let upserted = [];
+    const uniqueSlots = new Set();
+    const datesSeen = new Set();
+
     if (accepted.length > 0) {
+      for (const item of accepted) {
+        uniqueSlots.add(`${item.geohash}:${item.recordedAt}`);
+        datesSeen.add(item.istDate);
+      }
+
       upserted = await SensorRepository.upsertBatchReadings(accepted);
 
-      // Update each affected zone's current congestion level using its latest accepted reading
       const latestByZone = new Map();
       for (const item of accepted) {
         const prev = latestByZone.get(item.zoneId);
@@ -244,7 +252,22 @@ export class SensorService {
       }
     }
 
+    const expectedTotal = Math.max(1, zones.length * EXPECTED_SLOTS_PER_DAY);
+    const completeness = parseFloat((uniqueSlots.size / expectedTotal).toFixed(4));
+    const inputQuality = completeness < DEGRADED_COMPLETENESS_THRESHOLD ? 'degraded' : 'ok';
+    if (accepted.length > 0 && inputQuality === 'degraded') {
+      console.warn(
+        `[SensorService] Daily batch completeness ${(completeness * 100).toFixed(1)}% < 95%; marked input_quality="degraded".`
+      );
+    }
+
     return {
+      date: expectedDate || Array.from(datesSeen)[0] || null,
+      dates_seen: Array.from(datesSeen).sort(),
+      expected_slots: expectedTotal,
+      unique_slots_ingested: uniqueSlots.size,
+      completeness,
+      input_quality: inputQuality,
       accepted_count: accepted.length,
       upserted_count: upserted.length,
       rejected_count: rejected.length,

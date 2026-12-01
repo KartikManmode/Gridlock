@@ -19,15 +19,15 @@ router.post(
 );
 
 router.post(
-  '/sensors/stream',
-  validateBody(['vehicle_count', 'average_speed']),
-  SensorController.streamReading
+  '/data/daily',
+  requireSensorKey,
+  SensorController.ingestDailyBatch
 );
 
 router.post(
-  '/sensors/readings',
+  '/data/daily/csv',
   requireSensorKey,
-  SensorController.ingestReadings
+  SensorController.ingestDailyCsv
 );
 
 router.get(
