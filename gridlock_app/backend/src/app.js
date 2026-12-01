@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 
+import { config } from './config/env.js';
 import authRouter from './routes/auth.js';
 import zonesRouter from './routes/zones.js';
 import forecastingRouter from './routes/forecasting.js';
@@ -22,9 +23,9 @@ app.use(
 
 app.use(
   cors({
-    origin: '*',
+    origin: config.CORS_ORIGIN,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Sensor-Key'],
   })
 );
 
