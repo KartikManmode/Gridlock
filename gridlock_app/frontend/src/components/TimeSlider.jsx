@@ -27,7 +27,7 @@ export const TimeSlider = ({ slotIndex, onSlotChange }) => {
     periodColor = 'text-rose-400 bg-rose-500/10 border-rose-500/30';
   }
 
-  // Playback timer
+  // Client-side UI animation timer across stored slots (no API polling)
   useEffect(() => {
     if (!isPlaying) return;
 

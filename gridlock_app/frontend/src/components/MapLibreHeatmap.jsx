@@ -6,7 +6,7 @@ import { TripsLayer } from '@deck.gl/geo-layers';
 import { geohashToPolygonCoordinates, getCongestionColor } from '../utils/geohash';
 import { checkWebGLSupport } from '../utils/webgl';
 import { Tactical2DMap } from './Tactical2DMap';
-import { Maximize2, Layers, MapPin, Box } from 'lucide-react';
+import { Maximize2, Box } from 'lucide-react';
 
 // Free, keyless OpenFreeMap Dark vector style (crisp Bangalore roads, flyovers & labels)
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
@@ -17,6 +17,7 @@ export const MapLibreHeatmap = ({
   selectedZone,
   onSelectZone,
   slotIndex,
+  forecastByZoneSlot = {},
 }) => {
   // Check WebGL availability safely
   const [webglStatus] = useState(() => checkWebGLSupport());
@@ -42,24 +43,28 @@ export const MapLibreHeatmap = ({
   incidentsRef.current = incidents;
   const slotIndexRef = useRef(slotIndex);
   slotIndexRef.current = slotIndex;
+  const forecastMapRef = useRef(forecastByZoneSlot);
+  forecastMapRef.current = forecastByZoneSlot;
 
-  // Calculate diurnal multiplier based on 15-minute slotIndex (0 = 00:00, 36 = 09:00, 72 = 18:00)
+  // Lookup stored D+1 forecast for (zone, slot), or fall back cleanly to zone baseline
   const getSlotCongestion = (baseLevel, zoneId, slot) => {
-    const hour = (slot * 15) / 60;
-    const mPeak = Math.exp(-Math.pow(hour - 9.0, 2) / (2 * 1.8 * 1.8));
-    const ePeak = Math.exp(-Math.pow(hour - 18.5, 2) / (2 * 2.2 * 2.2));
-    const timeFactor = 0.2 + 0.8 * Math.max(mPeak, ePeak * 1.15);
-
-    const baseBias = baseLevel === 'SEVERE' ? 0.2 : baseLevel === 'HIGH' ? 0.1 : 0.0;
-    const zoneSeed = ((zoneId * 17) % 10) / 50;
-    const finalVolume = Math.min(1.0, Math.max(0.08, timeFactor + zoneSeed + baseBias));
-
-    let level = 'LOW';
-    if (finalVolume >= 0.75) level = 'SEVERE';
-    else if (finalVolume >= 0.55) level = 'HIGH';
-    else if (finalVolume >= 0.35) level = 'MEDIUM';
-
-    return { level, volume: parseFloat(finalVolume.toFixed(3)) };
+    const stored = forecastMapRef.current?.[zoneId]?.[slot];
+    if (stored && stored.predicted !== undefined && stored.predicted !== null) {
+      const vol = Math.min(1.0, Math.max(0.02, Number(stored.predicted)));
+      let level = 'LOW';
+      if (vol >= 0.75) level = 'SEVERE';
+      else if (vol >= 0.55) level = 'HIGH';
+      else if (vol >= 0.35) level = 'MEDIUM';
+      return {
+        level,
+        volume: parseFloat(vol.toFixed(3)),
+        p10: stored.p10,
+        p90: stored.p90,
+        hasStored: true,
+      };
+    }
+    const baseVol = baseLevel === 'SEVERE' ? 0.85 : baseLevel === 'HIGH' ? 0.65 : baseLevel === 'MEDIUM' ? 0.45 : 0.20;
+    return { level: baseLevel || 'LOW', volume: baseVol, p10: null, p90: null, hasStored: false };
   };
 
   // Build GeoJSON features for zones
@@ -342,7 +347,7 @@ export const MapLibreHeatmap = ({
         if (object) {
           setHoveredZone({
             ...object,
-            live_volume: object.volume,
+            forecast_volume: object.volume,
           });
           setTooltipPos({ x, y });
         } else {
@@ -701,6 +706,7 @@ export const MapLibreHeatmap = ({
         selectedZone={selectedZone}
         onSelectZone={onSelectZone}
         slotIndex={slotIndex}
+        forecastByZoneSlot={forecastByZoneSlot}
         webglDisabledReason={webglStatus.reason}
       />
     );
@@ -724,9 +730,9 @@ export const MapLibreHeatmap = ({
       heatmapSource.setData(buildHeatmapGeoJSON());
     }
     tripsDataRef.current = buildTrafficTrips();
-  }, [slotIndex, zones]);
+  }, [slotIndex, zones, forecastByZoneSlot]);
 
-  // Sync clean pulsing markers for all Bangalore junctions
+  // Sync clean junction markers for all Bangalore junctions
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isMapReady) return;
@@ -739,7 +745,7 @@ export const MapLibreHeatmap = ({
       ...getSlotCongestion(z.current_congestion_level, z.id, slotIndex),
     }));
 
-    scored.forEach(({ zone, level, volume }) => {
+    scored.forEach(({ zone, level, volume, p10, p90, hasStored }) => {
       const isSelected = selectedZone?.id === zone.id;
 
       const colors = getCongestionColor(level);
@@ -752,7 +758,7 @@ export const MapLibreHeatmap = ({
             ? 'bg-sky-500/95 border-white text-white font-bold ring-2 ring-sky-400/60'
             : 'bg-slate-950/85 border-slate-700/80 text-slate-100 hover:border-slate-400'
         }">
-          <span class="w-2 h-2 rounded-full inline-block animate-pulse" style="background-color: ${colors.hex}; box-shadow: 0 0 8px ${colors.hex}"></span>
+          <span class="w-2 h-2 rounded-full inline-block" style="background-color: ${colors.hex}; box-shadow: 0 0 8px ${colors.hex}"></span>
           <span class="text-[10px] font-semibold tracking-tight whitespace-nowrap">${zone.junction_name.split(' ')[0]}</span>
           <span class="text-[10px] font-mono font-bold" style="color: ${isSelected ? '#ffffff' : colors.hex}">${Math.round(volume * 100)}%</span>
         </div>
@@ -764,7 +770,10 @@ export const MapLibreHeatmap = ({
           setHoveredZone({
             ...zone,
             current_congestion_level: level,
-            live_volume: volume,
+            forecast_volume: volume,
+            p10,
+            p90,
+            hasStored,
           });
           setTooltipPos({
             x: e.clientX - rect.left,
@@ -789,7 +798,7 @@ export const MapLibreHeatmap = ({
 
       markersRef.current.push(marker);
     });
-  }, [zones, slotIndex, selectedZone, isMapReady]);
+  }, [zones, slotIndex, selectedZone, isMapReady, forecastByZoneSlot]);
 
   // Fit bounds when zones change if bounds are defined
   useEffect(() => {
@@ -871,9 +880,8 @@ export const MapLibreHeatmap = ({
 
       {/* Rich Hover Tooltip */}
       {hoveredZone && tooltipPos && (() => {
-        const vol = hoveredZone.live_volume ?? getSlotCongestion(hoveredZone.current_congestion_level, hoveredZone.id, slotIndex).volume;
-        const estSpeed = Math.max(8, Math.round(52 * (1 - vol * 0.82)));
-        const estVehicles = Math.round(hoveredZone.capacity * vol);
+        const slotStats = getSlotCongestion(hoveredZone.current_congestion_level, hoveredZone.id, slotIndex);
+        const vol = hoveredZone.forecast_volume ?? slotStats.volume;
         const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && i.status !== 'RESOLVED').length;
 
         return (
@@ -889,7 +897,7 @@ export const MapLibreHeatmap = ({
             </div>
 
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-              <div className="text-slate-400">Congestion:</div>
+              <div className="text-slate-400">{slotStats.hasStored ? 'Forecast:' : 'Zone Baseline:'}</div>
               <div className={`text-right font-semibold ${
                 hoveredZone.current_congestion_level === 'SEVERE' ? 'text-red-400' :
                 hoveredZone.current_congestion_level === 'HIGH' ? 'text-orange-400' :
@@ -898,11 +906,17 @@ export const MapLibreHeatmap = ({
                 {hoveredZone.current_congestion_level} ({Math.round(vol * 100)}%)
               </div>
 
-              <div className="text-slate-400">Avg Speed:</div>
-              <div className="text-right font-mono text-emerald-400">{estSpeed} km/h</div>
+              {slotStats.p10 !== null && slotStats.p90 !== null && (
+                <>
+                  <div className="text-slate-400">P10–P90 Band:</div>
+                  <div className="text-right font-mono text-sky-300">
+                    {Math.round(slotStats.p10 * 100)}%–{Math.round(slotStats.p90 * 100)}%
+                  </div>
+                </>
+              )}
 
-              <div className="text-slate-400">Load / Cap:</div>
-              <div className="text-right font-mono text-slate-200">{estVehicles} / {hoveredZone.capacity}</div>
+              <div className="text-slate-400">Zone Capacity:</div>
+              <div className="text-right font-mono text-slate-200">{hoveredZone.capacity} veh/hr</div>
 
               <div className="text-slate-400">Active Alerts:</div>
               <div className={`text-right font-mono font-semibold ${zoneIncidents > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
@@ -911,7 +925,7 @@ export const MapLibreHeatmap = ({
             </div>
 
             <div className="pt-1 border-t border-slate-800/80 text-[10px] text-sky-400 font-medium">
-              Click junction for 24h forecast & dispatch →
+              Click junction for 96-slot forecast & what-if →
             </div>
           </div>
         );
