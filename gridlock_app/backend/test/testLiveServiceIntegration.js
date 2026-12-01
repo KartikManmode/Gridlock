@@ -5,10 +5,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { app } from '../src/app.js';
 import { mlClient } from '../src/ml_client/mlClient.js';
-import { ForecastingService } from '../src/services/forecastingService.js';
+import { DayHistoryExtractor } from '../src/services/dayHistoryExtractor.js';
 import { ZoneService } from '../src/services/zoneService.js';
-import { SensorRepository } from '../src/repositories/sensorRepository.js';
-import { IncidentRepository } from '../src/repositories/incidentRepository.js';
+import { AuthService } from '../src/services/authService.js';
 import { PredictionRepository } from '../src/repositories/predictionRepository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -32,9 +31,8 @@ async function waitForHealth(url, timeoutMs = 15000) {
 }
 
 async function runLiveIntegration() {
-  console.log('Running Live FastAPI + Express Integration Test...');
+  console.log('Running v3 Day-Ahead FastAPI + Express Integration Test...');
 
-  // Allocate an ephemeral port for uvicorn by probing port 18001
   const mlPort = 18001;
   const mlUrl = `http://127.0.0.1:${mlPort}`;
   const mlKey = 'live-integration-key';
@@ -54,7 +52,6 @@ async function runLiveIntegration() {
     }
   );
 
-  // Stub DB repositories so test runs cleanly without external DB network
   const sampleZone = {
     id: 1,
     geohash: 'qp02zt',
@@ -64,30 +61,35 @@ async function runLiveIntegration() {
     capacity: 3500,
     zone_tier: 'Core City',
   };
-  const origGetZoneById = ZoneService.getZoneById;
-  const origGetZoneMeta = ZoneService.getZoneMetadata;
-  const origFindRecentBefore = SensorRepository.findRecentBefore;
-  const origFindClosest = SensorRepository.findClosestAtTimestamp;
-  const origFindIncidents = IncidentRepository.findActiveByZone;
-  const origInsertPg = PredictionRepository.insertPostgresLog;
-  const origIsMongo = PredictionRepository.isMongoConnected;
 
-  ZoneService.getZoneById = async () => sampleZone;
-  ZoneService.getZoneMetadata = async () => sampleZone;
-  SensorRepository.findRecentBefore = async () => [
-    { vehicle_count: 1750, weather_condition: 'Sunny', temperature: 25.0, recorded_at: '2026-12-01T03:30:00Z' },
-  ];
-  SensorRepository.findClosestAtTimestamp = async () => ({ vehicle_count: 1800 });
-  IncidentRepository.findActiveByZone = async () => [];
-  PredictionRepository.insertPostgresLog = async (r) => ({ id: 1, ...r });
-  PredictionRepository.isMongoConnected = async () => false;
+  const origGetAllZones = ZoneService.getAllZones;
+  const origExtract = DayHistoryExtractor.extractForTargetDay;
+  const origInsertDaily = PredictionRepository.insertDailyForecasts;
+
+  ZoneService.getAllZones = async () => [sampleZone];
+  DayHistoryExtractor.extractForTargetDay = async (targetDate) => ({
+    target_date: targetDate,
+    day_d: '2026-11-30',
+    day_d_minus_6: '2026-11-24',
+    stale_input: false,
+    zones: [
+      {
+        zone_id: 1,
+        geohash: 'qp02zt',
+        junction_name: 'Silk Board Chokepoint',
+        capacity: 3500,
+        day_d_values: Array(96).fill(0.45),
+        day_d_minus_6_values: Array(96).fill(0.48),
+      },
+    ],
+  });
+  PredictionRepository.insertDailyForecasts = async (rows) => rows;
 
   const origUrl = mlClient.baseUrl;
   const origKey = mlClient.internalKey;
   mlClient.baseUrl = mlUrl;
   mlClient.internalKey = mlKey;
   mlClient.resetCircuit();
-  ForecastingService.clearCurveCache();
 
   const expressServer = http.createServer(app);
   await new Promise((resolve) => expressServer.listen(0, '127.0.0.1', resolve));
@@ -98,54 +100,71 @@ async function runLiveIntegration() {
     assert.strictEqual(health.loaded, true);
     console.log(`✓ Real FastAPI ML service healthy (version=${health.model_version}, rss=${health.rss_mb} MB)`);
 
-    // 1. With ML service UP: /api/forecast -> trained, /api/model/info -> trained
-    const fUp = await fetch(`${expressUrl}/api/forecast`, {
+    // 1. What-If calls live ML service and returns 96 points without storing
+    const wiRes = await fetch(`${expressUrl}/api/forecast/day/whatif`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zone_id: 1, horizon_slots: 1 }),
+      body: JSON.stringify({ date: '2026-12-01', zone: 1, weather: 'Rain', temperature: 22.0 }),
     });
-    assert.strictEqual(fUp.status, 200);
-    const fUpData = await fUp.json();
-    assert.strictEqual(fUpData.model_source, 'trained');
-    assert.strictEqual(fUpData.model_version, health.model_version);
-    assert(fUpData.predicted_volume >= 0.02 && fUpData.predicted_volume <= 1.0);
-    console.log(`✓ /api/forecast with ML service UP -> model_source="trained", vol=${fUpData.predicted_volume}`);
+    assert.strictEqual(wiRes.status, 200);
+    const wiData = await wiRes.json();
+    assert.strictEqual(wiData.model_source, 'trained');
+    assert.strictEqual(wiData.stored, false);
+    assert.strictEqual(wiData.count, 96);
+    assert(wiData.forecasts[0].predicted >= 0.02 && wiData.forecasts[0].predicted <= 1.0);
+    console.log(`✓ POST /api/forecast/day/whatif -> 96 slots, model_source="trained"`);
+
+    // 2. Role-protected /api/forecast/day/regenerate with ML UP -> trained, is_official=false
+    const adminToken = AuthService.generateToken(1, 'admin', 'admin@gridlock.city');
+    const regUp = await fetch(`${expressUrl}/api/forecast/day/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ date: '2026-12-01', zone: 1 }),
+    });
+    assert.strictEqual(regUp.status, 200);
+    const regUpData = await regUp.json();
+    assert.strictEqual(regUpData.model_source, 'trained');
+    assert.strictEqual(regUpData.is_official, false);
+    assert.strictEqual(regUpData.inserted_count, 96);
 
     const infoRes = await fetch(`${expressUrl}/api/model/info`);
     assert.strictEqual(infoRes.status, 200);
     const infoData = await infoRes.json();
     assert.strictEqual(infoData.model_source, 'trained');
     assert(infoData.labels.includes('synthetic-only'));
-    console.log(`✓ /api/model/info returned measured metrics with labels=${JSON.stringify(infoData.labels)}`);
+    console.log(`✓ /api/model/info & /regenerate verified with ML service UP.`);
 
-    // 2. Kill FastAPI service -> /api/forecast -> fallback_heuristic
+    // 3. Kill FastAPI service -> /api/forecast/day/regenerate -> fallback_baseline; /whatif -> 503
     mlProc.kill('SIGTERM');
     await new Promise((resolve) => mlProc.once('exit', resolve));
     mlClient.resetCircuit();
 
-    const fDown = await fetch(`${expressUrl}/api/forecast`, {
+    const regDown = await fetch(`${expressUrl}/api/forecast/day/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ date: '2026-12-01', zone: 1 }),
+    });
+    assert.strictEqual(regDown.status, 200);
+    const regDownData = await regDown.json();
+    assert.strictEqual(regDownData.model_source, 'fallback_baseline');
+    assert(regDownData.warning.includes('unreachable'));
+
+    const wiDown = await fetch(`${expressUrl}/api/forecast/day/whatif`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zone_id: 1, horizon_slots: 1 }),
+      body: JSON.stringify({ date: '2026-12-01', zone: 1, weather: 'Rain' }),
     });
-    assert.strictEqual(fDown.status, 200);
-    const fDownData = await fDown.json();
-    assert.strictEqual(fDownData.model_source, 'fallback_heuristic');
-    assert.strictEqual(fDownData.model_version, 'fallback_heuristic_v1');
-    console.log(`✓ /api/forecast with ML service DOWN -> model_source="fallback_heuristic"`);
+    assert.strictEqual(wiDown.status, 503);
+    console.log(`✓ Verified fallback_baseline on /regenerate and 503 on /whatif when ML service is DOWN.`);
   } finally {
     if (!mlProc.killed) mlProc.kill('SIGKILL');
     expressServer.close();
     mlClient.baseUrl = origUrl;
     mlClient.internalKey = origKey;
     mlClient.resetCircuit();
-    ZoneService.getZoneById = origGetZoneById;
-    ZoneService.getZoneMetadata = origGetZoneMeta;
-    SensorRepository.findRecentBefore = origFindRecentBefore;
-    SensorRepository.findClosestAtTimestamp = origFindClosest;
-    IncidentRepository.findActiveByZone = origFindIncidents;
-    PredictionRepository.insertPostgresLog = origInsertPg;
-    PredictionRepository.isMongoConnected = origIsMongo;
+    ZoneService.getAllZones = origGetAllZones;
+    DayHistoryExtractor.extractForTargetDay = origExtract;
+    PredictionRepository.insertDailyForecasts = origInsertDaily;
   }
 }
 

@@ -32,6 +32,7 @@ async function runArchitectureTests() {
   const port = server.address().port;
   baseUrl = `http://127.0.0.1:${port}`;
 
+  let exitCode = 0;
   try {
     // 1. Verify Rate Limiter Headers
     console.log('--- 1. Testing Rate Limiting Middleware ---');
@@ -99,10 +100,13 @@ async function runArchitectureTests() {
     console.log('\n============================================================');
     console.log('ALL ARCHITECTURAL REFACTOR TESTS PASSED!');
     console.log('============================================================\n');
+  } catch (err) {
+    exitCode = 1;
+    throw err;
   } finally {
     if (server) server.close();
     if (db.pool) await db.pool.end();
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 
