@@ -11,6 +11,15 @@ export class ForecastingController {
     }
   }
 
+  static async getModelInfo(req, res, next) {
+    try {
+      const info = await ForecastingService.getModelInfo();
+      return res.json(info);
+    } catch (err) {
+      return res.status(500).json({ detail: err.message });
+    }
+  }
+
   static async getForecastLogs(req, res, next) {
     try {
       const limit = req.query.limit || 50;

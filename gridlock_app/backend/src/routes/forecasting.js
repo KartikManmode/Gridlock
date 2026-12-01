@@ -20,6 +20,8 @@ router.post(
   ForecastingController.createForecast
 );
 
+router.get('/model/info', ForecastingController.getModelInfo);
+
 router.get(
   '/forecast/logs',
   clampLimit(50, 100),

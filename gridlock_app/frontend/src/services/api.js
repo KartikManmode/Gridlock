@@ -210,18 +210,33 @@ export async function resolveIncident(incidentId, resolutionNotes = 'Bottleneck 
   }
 }
 
-export async function fetchForecast(zoneId, minutesAhead = 15) {
+export async function fetchForecast(zoneId, horizonSlots = 1) {
   try {
     const res = await fetch(`${API_BASE}/forecast`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ zone_id: zoneId, time_window_minutes: minutesAhead }),
+      body: JSON.stringify({ zone_id: zoneId, horizon_slots: horizonSlots }),
     });
     if (res.ok) {
       return await res.json();
     }
   } catch (err) {
     console.warn('[API] Failed to fetch live forecast from ML Engine:', err.message);
+  }
+  return null;
+}
+
+export async function fetchModelInfo() {
+  try {
+    const res = await fetch(`${API_BASE}/model/info`, {
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (err) {
+    console.warn('[API] Failed to fetch /model/info:', err.message);
   }
   return null;
 }
@@ -234,13 +249,13 @@ export async function fetchZoneSeries(zoneId) {
     if (res.ok) {
       const data = await res.json();
       if (data && Array.isArray(data.points)) {
-        return data.points;
+        return data;
       }
     }
   } catch (err) {
-    console.warn('[API] Failed to fetch real 24h series from ML Engine:', err.message);
+    console.warn('[API] Failed to fetch 24h series from ML Engine:', err.message);
   }
-  return [];
+  return { points: [], model_source: 'fallback_heuristic', model_version: 'offline' };
 }
 
 export async function loginUser(email, password) {
@@ -360,6 +375,7 @@ export async function fetchSystemHealth() {
     postgres_connected: false,
     mongo_connected: false,
     uptime_seconds: 0,
-    ml_weights: { signal: 0.35, spatial: 0.25, shock: 0.20, oracle: 0.20 },
+    model_source: 'fallback_heuristic',
+    ml_weights: {},
   };
 }

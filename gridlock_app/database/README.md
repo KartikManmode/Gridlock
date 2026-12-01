@@ -30,7 +30,7 @@ docker compose up -d
 │        POSTGRESQL 16 (Port 5433)       │       │         MONGODB 7.0 (Port 27017)       │
 ├────────────────────────────────────────┤       ├────────────────────────────────────────┤
 │ • users (RBAC: Admin, Operator, User)  │       │ • prediction_logs (4,800 Day 49 Docs)  │
-│ • zones (50 Geohash-6 cells & bounds)  │       │ • model_registry (SOTA v47 93.087%)    │
+│ • zones (21 Bangalore geohash cells)   │       │ • model_registry (GridFS artifacts)    │
 │ • traffic_sensor_records (Telemetry)   │       │ • feature_snapshots (Weather, Paradox) │
 │ • incident_violations (Chokepoints)    │       │                                        │
 │ • enforcement_dispatches (1:1 Officer) │       │ Indexes: Compound (geohash + time),    │
