@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS traffic_sensor_records (
     recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     vehicle_count INTEGER NOT NULL CHECK (vehicle_count >= 0),
     average_speed DECIMAL(5, 2) NOT NULL CHECK (average_speed >= 0.0),
-    weather_condition VARCHAR(50) DEFAULT 'CLEAR'
+    weather_condition VARCHAR(50) DEFAULT 'CLEAR',
+    temperature DECIMAL(5, 2) DEFAULT 26.5,
+    source VARCHAR(20) NOT NULL DEFAULT 'sensor' CHECK (source IN ('synthetic', 'sensor')),
+    UNIQUE (zone_id, recorded_at)
 );
 
 -- 3.5 PREDICTION_LOGS Table (P3: Predictive Congestion Forecasting)

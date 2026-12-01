@@ -1,123 +1,127 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { db } from '../config/postgres.js';
-import { mongo } from '../config/mongo.js';
 import { ZoneService } from '../services/zoneService.js';
-import { DataStreamEngine } from '../services/dataStreamEngine.js';
-import { MLEngine } from '../ml_engine/inference.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function resolveWeeklyDir() {
+  const candidates = [
+    path.resolve(__dirname, '../../../data/weekly'),
+    path.resolve(process.cwd(), 'data/weekly'),
+    path.resolve(process.cwd(), 'gridlock_app/data/weekly'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('Weekly data directory not found (expected gridlock_app/data/weekly).');
+}
+
+function getWeeklyFilesToSeed(weeklyDir, maxWeeks = 8) {
+  const indexPath = path.join(weeklyDir, '_index.json');
+  if (fs.existsSync(indexPath)) {
+    const indexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+    const closed = (indexData.weeks || []).filter((w) => w.status === 'closed');
+    if (closed.length > 0) {
+      return closed.slice(-maxWeeks).map((w) => path.join(weeklyDir, w.file));
+    }
+  }
+  return fs
+    .readdirSync(weeklyDir)
+    .filter((f) => /^\d{4}-W\d{2}\.csv$/.test(f))
+    .sort()
+    .slice(-maxWeeks)
+    .map((f) => path.join(weeklyDir, f));
+}
 
 async function seedHistory() {
-  console.log('Seeding 24-hour historical sensor telemetry & ML predictions from Bangalore dataset...');
+  console.log('Seeding up to last 8 closed weekly CSVs into PostgreSQL traffic_sensor_records...');
 
   try {
-    DataStreamEngine.loadDataset();
+    const weeklyDir = resolveWeeklyDir();
+    const weeklyFiles = getWeeklyFilesToSeed(weeklyDir, 8);
+    if (weeklyFiles.length === 0) {
+      throw new Error(`No weekly CSV files found in ${weeklyDir}`);
+    }
+
     const zones = await ZoneService.getAllZones();
-    console.log(`Loaded ${zones.length} zones for historical backfill.`);
+    const zoneByGeohash = new Map(zones.map((z) => [z.geohash, z]));
+    console.log(`Loaded ${zones.length} zones; importing ${weeklyFiles.length} weekly file(s).`);
 
-    const now = new Date();
-    let totalSensors = 0;
-    let totalPredictions = 0;
+    let totalUpserted = 0;
+    const latestByZone = new Map();
 
-    // We generate 96 slots (every 15 mins) across the past 24 hours
-    for (const zone of zones) {
-      const sensorInserts = [];
-      const predictionInserts = [];
+    for (const filePath of weeklyFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const lines = content.split(/\r?\n/);
+      const batch = [];
 
-      for (let i = 95; i >= 0; i--) {
-        const slotTime = new Date(now.getTime() - i * 15 * 60 * 1000);
-        const hour = slotTime.getHours();
-        const minute = slotTime.getMinutes();
-        const slotMin = Math.floor(minute / 15) * 15;
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        const [ts, geohash, demandStr, vehicleCountStr, tempStr, weather, source] = line.split(',');
+        const zone = zoneByGeohash.get(geohash);
+        if (!zone) continue;
 
-        const record = DataStreamEngine.getTrainingReading(zone.geohash, hour, slotMin);
-        const capacity = zone.capacity || 2000;
-        const vehicleCount = Math.max(15, Math.round(record.demand * capacity));
-        const speed = Math.max(10, Math.round(65.0 * (1.0 - record.demand * 0.75)));
-        const weather = (record.weather || 'CLEAR').toUpperCase();
+        const demand = Math.min(1.0, Math.max(0.0, parseFloat(demandStr)));
+        const vehicleCount = parseInt(vehicleCountStr, 10);
+        const temperature = parseFloat(tempStr) || 26.5;
+        const speed = Math.max(10, Math.round(65.0 * (1.0 - demand * 0.75)));
+        const weatherCond = (weather || 'Sunny').trim();
+        const src = source === 'sensor' ? 'sensor' : 'synthetic';
+        const recordedAt = new Date(ts).toISOString();
 
-        // Sensor record
-        sensorInserts.push([
-          zone.id,
-          vehicleCount,
-          speed,
-          weather,
-          slotTime.toISOString()
-        ]);
+        batch.push([zone.id, recordedAt, vehicleCount, speed, weatherCond, temperature, src]);
 
-        // ML inference
-        const fv = {
-          zone_id: zone.id,
-          geohash: zone.geohash,
-          latitude: zone.latitude,
-          longitude: zone.longitude,
-          capacity: zone.capacity,
-          zone_tier: zone.zone_tier || 'Core City',
-          hour: hour,
-          minute: slotMin,
-          lag_15m_demand: record.demand,
-          lag_30m_demand: record.demand,
-          lag_24h_demand: record.demand,
-          rolling_mean_demand: record.demand,
-          weather_condition: weather,
-          temperature: record.temp || 26.5,
-          active_incidents: 0,
-          is_artery: zone.capacity >= 2000,
-        };
-
-        const mlRes = MLEngine.predict(fv);
-        const predictedVolume = Math.round(mlRes.predictedVolume * capacity);
-        const congestionIndex = parseFloat((mlRes.predictedVolume * 100).toFixed(2));
-
-        predictionInserts.push([
-          zone.id,
-          null, // requested_by (int, nullable)
-          slotTime.toISOString(),
-          predictedVolume,
-          congestionIndex,
-          mlRes.confidence
-        ]);
+        const prev = latestByZone.get(zone.id);
+        if (!prev || recordedAt > prev.recordedAt) {
+          latestByZone.set(zone.id, { recordedAt, occupancyRatio: demand });
+        }
       }
 
-      // Multi-row batch insert sensor records
-      if (sensorInserts.length > 0) {
-        const valPlaceholders = sensorInserts.map((_, idx) => `($${idx * 5 + 1}, $${idx * 5 + 2}, $${idx * 5 + 3}, $${idx * 5 + 4}, $${idx * 5 + 5})`).join(', ');
-        const flatSensor = sensorInserts.flat();
-        await db.query(`
-          INSERT INTO traffic_sensor_records (zone_id, vehicle_count, average_speed, weather_condition, recorded_at)
-          VALUES ${valPlaceholders};
-        `, flatSensor);
+      const chunkSize = 1000;
+      for (let i = 0; i < batch.length; i += chunkSize) {
+        const chunk = batch.slice(i, i + chunkSize);
+        const placeholders = chunk
+          .map(
+            (_, idx) =>
+              `($${idx * 7 + 1}, $${idx * 7 + 2}, $${idx * 7 + 3}, $${idx * 7 + 4}, $${idx * 7 + 5}, $${idx * 7 + 6}, $${idx * 7 + 7})`
+          )
+          .join(', ');
+        await db.query(
+          `INSERT INTO traffic_sensor_records
+             (zone_id, recorded_at, vehicle_count, average_speed, weather_condition, temperature, source)
+           VALUES ${placeholders}
+           ON CONFLICT (zone_id, recorded_at) DO UPDATE SET
+             vehicle_count = EXCLUDED.vehicle_count,
+             average_speed = EXCLUDED.average_speed,
+             weather_condition = EXCLUDED.weather_condition,
+             temperature = EXCLUDED.temperature,
+             source = EXCLUDED.source;`,
+          chunk.flat()
+        );
+        totalUpserted += chunk.length;
       }
-      totalSensors += sensorInserts.length;
 
-      // Multi-row batch insert prediction records
-      if (predictionInserts.length > 0) {
-        const valPlaceholders = predictionInserts.map((_, idx) => `($${idx * 6 + 1}, $${idx * 6 + 2}, $${idx * 6 + 3}, $${idx * 6 + 4}, $${idx * 6 + 5}, $${idx * 6 + 6})`).join(', ');
-        const flatPred = predictionInserts.flat();
-        await db.query(`
-          INSERT INTO prediction_logs (zone_id, requested_by, target_timestamp, predicted_volume, congestion_index, model_confidence)
-          VALUES ${valPlaceholders};
-        `, flatPred);
-      }
-      totalPredictions += predictionInserts.length;
+      console.log(`✓ Loaded ${path.basename(filePath)} (${batch.length} rows)`);
+    }
 
-      // Update current congestion level based on latest reading
-      const latestReading = sensorInserts[sensorInserts.length - 1];
-      const occRatio = latestReading[1] / (zone.capacity || 2000);
+    for (const [zoneId, latest] of latestByZone.entries()) {
       let level = 'LOW';
-      if (occRatio >= 0.90) level = 'SEVERE';
-      else if (occRatio >= 0.65) level = 'HIGH';
-      else if (occRatio >= 0.35) level = 'MEDIUM';
-
-      await db.query('UPDATE zones SET current_congestion_level = $1 WHERE id = $2;', [level, zone.id]);
-
-      process.stdout.write(`✓ Backfilled Zone ${zone.id.toString().padStart(2, ' ')} (${zone.junction_name})\n`);
+      if (latest.occupancyRatio >= 0.90) level = 'SEVERE';
+      else if (latest.occupancyRatio >= 0.65) level = 'HIGH';
+      else if (latest.occupancyRatio >= 0.35) level = 'MEDIUM';
+      await db.query('UPDATE zones SET current_congestion_level = $1 WHERE id = $2;', [level, zoneId]);
     }
 
     console.log(`\n========================================`);
-    console.log(`Backfill Complete!`);
-    console.log(`- Total Sensor Records Created: ${totalSensors}`);
-    console.log(`- Total ML Predictions Logged:  ${totalPredictions}`);
-    console.log(`- Zones Updated:                ${zones.length}`);
+    console.log(`Weekly History Seed Complete!`);
+    console.log(`- Weekly Files Imported:   ${weeklyFiles.length}`);
+    console.log(`- Sensor Records Upserted: ${totalUpserted}`);
+    console.log(`- Zones Updated:           ${latestByZone.size}`);
     console.log(`========================================`);
-
   } catch (err) {
     console.error('Backfill failed:', err);
     process.exit(1);
