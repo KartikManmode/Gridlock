@@ -29,6 +29,7 @@ from app.features import IST
 from jobs.daily import (
     compute_baseline_fallback_day,
     evaluate_predictions_against_actuals,
+    run_daily_job,
     update_drift_state,
     validate_daily_readings,
 )
@@ -158,6 +159,108 @@ class TestPhase5And6Jobs(unittest.TestCase):
         self.assertIn("ml_service_unreachable", fb["fallback_features_used"])
         self.assertAlmostEqual(fb["results"][0]["points"][0]["predicted"], 0.55, places=4)
         self.assertEqual(fb["results"][0]["points"][1]["predicted"], 0.35)
+
+    def test_run_daily_job_idempotence_stale_and_fallback(self) -> None:
+        official_store: dict[tuple[str, str, int], dict] = {}
+        day_d = date(2026, 12, 1)
+        d_plus_1 = (day_d.fromordinal(day_d.toordinal() + 1)).isoformat()
+
+        class FakeCursor:
+            def __init__(self) -> None:
+                self._rows = []
+                self._one = None
+                self.rowcount = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql: str, params=None) -> None:
+                self.rowcount = 0
+                norm = " ".join(sql.split())
+                if "SELECT id, geohash, capacity FROM zones" in norm:
+                    self._rows = [(1, "qp02zt", 3500)]
+                elif "SELECT COUNT(*), MAX(model_version), MAX(model_source) FROM daily_forecasts" in norm:
+                    existing = [v for k, v in official_store.items() if k[0] == d_plus_1]
+                    self._one = (
+                        len(existing),
+                        existing[0]["model_version"] if existing else None,
+                        existing[0]["model_source"] if existing else None,
+                    )
+                elif "SELECT COUNT(*) FROM daily_forecasts WHERE target_date" in norm:
+                    existing = [v for k, v in official_store.items() if k[0] == d_plus_1]
+                    self._one = (len(existing),)
+                elif "INSERT INTO daily_forecasts" in norm:
+                    t_date, issued_at, m_ver, m_src, zid, gh, slot, pred, p10, p90, conf, stale, qual, fb = params
+                    key = (t_date.isoformat(), gh, int(slot))
+                    if key not in official_store:
+                        official_store[key] = {
+                            "model_version": m_ver,
+                            "model_source": m_src,
+                            "predicted": pred,
+                            "stale_input": stale,
+                            "input_quality": qual,
+                            "fallback_features_used": fb,
+                        }
+                        self.rowcount = 1
+                else:
+                    self._rows = []
+                    self._one = None
+
+            def fetchall(self):
+                return self._rows
+
+            def fetchone(self):
+                return self._one
+
+        class FakeConn:
+            def cursor(self):
+                return FakeCursor()
+
+            def commit(self):
+                pass
+
+            def close(self):
+                pass
+
+        fake_psycopg2 = mock.MagicMock()
+        fake_psycopg2.connect.return_value = FakeConn()
+        storage = LocalModelStorage(self.tmp_dir / "daily_reg")
+        weekly_dir = self.tmp_dir / "daily_weekly"
+        weekly_dir.mkdir(parents=True, exist_ok=True)
+
+        with mock.patch.dict(sys.modules, {"psycopg2": fake_psycopg2}), \
+             mock.patch("jobs.daily.export_week", return_value={"exported_rows": 0}), \
+             mock.patch("jobs.daily.call_ml_forecast_day", side_effect=OSError("connection refused")):
+            res1 = run_daily_job(
+                target_date=day_d,
+                weekly_dir=weekly_dir,
+                zones_csv=self.zones_csv,
+                storage=storage,
+                database_url="postgresql://mock/test",
+                ml_service_url="http://127.0.0.1:19999",
+            )
+            self.assertTrue(res1["stale_input"])
+            self.assertEqual(res1["input_quality"], "degraded")
+            self.assertEqual(res1["forecast_model_source"], "fallback_baseline")
+            self.assertEqual(res1["official_rows_inserted"], 96)
+            self.assertEqual(res1["official_total_for_tomorrow"], 96)
+            self.assertIn("day_d_mean", res1["fallback_features_used"])
+
+            # Re-run same date D: official forecast must not be overwritten or duplicated
+            res2 = run_daily_job(
+                target_date=day_d,
+                weekly_dir=weekly_dir,
+                zones_csv=self.zones_csv,
+                storage=storage,
+                database_url="postgresql://mock/test",
+                ml_service_url="http://127.0.0.1:19999",
+            )
+            self.assertEqual(res2["official_rows_inserted"], 0)
+            self.assertEqual(res2["official_total_for_tomorrow"], 96)
+            self.assertEqual(len(official_store), 96)
 
     def test_simulated_week_zero_leakage_retrain_rejection_and_rollback(self) -> None:
         weekly_dir = self.tmp_dir / "weekly"

@@ -175,6 +175,36 @@ def rollback_version(
     return {"status": "rolled_back", "pointer": pointer, "reload": reload_res}
 
 
+def _sync_missing_closed_weeks_from_db(
+    db_url: str,
+    weekly_dir: Path,
+    zones_csv: Path,
+    up_to_week: str,
+    max_weeks: int,
+) -> None:
+    """Export any prior closed ISO weeks present in Postgres that are missing on disk."""
+    import psycopg2
+
+    is_local = "localhost" in db_url or "127.0.0.1" in db_url
+    conn = psycopg2.connect(db_url, sslmode="disable" if is_local else "require")
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT TO_CHAR((recorded_at AT TIME ZONE 'Asia/Kolkata')::date, 'IYYY-"W"IW') AS wk
+                FROM traffic_sensor_records
+                ORDER BY wk ASC
+                """
+            )
+            weeks_in_db = [str(r[0]) for r in cur.fetchall() if r[0] and str(r[0]) <= up_to_week]
+    finally:
+        conn.close()
+
+    for wk in weeks_in_db[-(max_weeks + 1):]:
+        if wk == up_to_week or not (weekly_dir / f"{wk}.csv").exists():
+            export_week(wk, weekly_dir, zones_csv, database_url=db_url)
+
+
 def run_weekly_retrain(
     *,
     target_week: str | None = None,
@@ -209,7 +239,9 @@ def run_weekly_retrain(
         except RuntimeError:
             db_url = ""
         if db_url:
-            export_week(closed_week_label, weekly_dir, zones_csv, database_url=db_url)
+            _sync_missing_closed_weeks_from_db(
+                db_url, weekly_dir, zones_csv, closed_week_label, max_weeks
+            )
             if now_ref is not None:
                 refresh_weekly_index(weekly_dir, zones_csv, now_ist=now_ref)
         else:

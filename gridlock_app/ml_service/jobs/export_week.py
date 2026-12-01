@@ -133,9 +133,9 @@ def export_week(
                 zones_csv.parent.mkdir(parents=True, exist_ok=True)
                 with zones_csv.open("w", encoding="utf-8", newline="") as zf:
                     zw = csv.writer(zf)
-                    zw.writerow(["zone_id", "geohash", "junction_name", "lat", "lon", "capacity", "lanes", "large_vehicles", "road_type", "zone_tier"])
+                    zw.writerow(["zone_id", "geohash", "junction_name", "latitude", "longitude", "capacity", "zone_tier", "road_type", "lanes", "large_vehicles"])
                     for zid, gh, jname, lat, lon, cap, tier in zrows:
-                        zw.writerow([zid, gh, jname, lat, lon, cap, 4, "Yes", "Arterial", tier or "Core City"])
+                        zw.writerow([zid, gh, jname, lat, lon, cap, tier or "Core City", "Arterial", 4, "Yes"])
     finally:
         conn.close()
 
