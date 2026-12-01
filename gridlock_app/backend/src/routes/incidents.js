@@ -22,14 +22,14 @@ router.get(
 
 router.post(
   '/dispatch',
-  checkPermission('dispatch:manage'),
+  checkPermission('dispatch:manage', { required: true }),
   validateBody(['incident_id', 'officer_badge_number']),
   DispatchController.dispatchOfficer
 );
 
 router.post(
   '/dispatch/resolve',
-  checkPermission('dispatch:manage'),
+  checkPermission('dispatch:manage', { required: true }),
   validateBody(['incident_id']),
   DispatchController.resolveIncident
 );

@@ -26,11 +26,14 @@ const BANGALORE_ZONES = [
 
 async function seed() {
   console.log('Seeding 21 canonical Bangalore major zones into PostgreSQL...');
+  let exitCode = 0;
   try {
     await db.query('BEGIN;');
 
     // Clear dependent tables first
     await db.query('DELETE FROM incident_violations;');
+    await db.query('DELETE FROM forecast_evaluation;');
+    await db.query('DELETE FROM daily_forecasts;');
     await db.query('DELETE FROM prediction_logs;');
     await db.query('DELETE FROM traffic_sensor_records;');
     await db.query('DELETE FROM zones;');
@@ -42,6 +45,7 @@ async function seed() {
       `, [id, geohash, name, lat, lon, capacity, congestion, tier]);
     }
 
+    await db.query(`SELECT setval(pg_get_serial_sequence('zones', 'id'), COALESCE((SELECT MAX(id) FROM zones), 1));`);
     await db.query('COMMIT;');
     console.log('✓ Successfully reset and inserted 21 Bangalore major zones.');
 
@@ -52,12 +56,12 @@ async function seed() {
     }
 
   } catch (err) {
-    await db.query('ROLLBACK;');
+    await db.query('ROLLBACK;').catch(() => {});
     console.error('Error seeding zones:', err);
-    process.exit(1);
+    exitCode = 1;
   } finally {
     if (db.pool) await db.pool.end();
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 

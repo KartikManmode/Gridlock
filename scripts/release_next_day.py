@@ -111,6 +111,13 @@ def post_daily_batch(backend_url: str, sensor_key: str, target_date: date, rows:
 
 
 def main() -> None:
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(REPO_ROOT / "gridlock_app/.env", override=False)
+    except ImportError:
+        pass
+
     data_dir = REPO_ROOT / "gridlock_app/data"
     parser = argparse.ArgumentParser(description="Release one synthetic day into POST /api/data/daily and run jobs.daily.")
     parser.add_argument("--date", default=None, help="IST date YYYY-MM-DD (default: next unreleased day).")

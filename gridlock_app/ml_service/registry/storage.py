@@ -48,6 +48,16 @@ class ModelRegistryStorage(ABC):
     def set_drift_status(self, drift_status: dict[str, Any]) -> None:
         raise NotImplementedError
 
+    def get_pipeline_status(self) -> dict[str, Any]:
+        return {
+            "last_daily_run_at": None,
+            "last_weekly_run_at": None,
+            "last_promotion": None,
+        }
+
+    def update_pipeline_status(self, patch: dict[str, Any]) -> dict[str, Any]:
+        return {**self.get_pipeline_status(), **patch}
+
     def load_current(self) -> Optional[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
         version = self.get_current_version()
         if not version:
@@ -65,6 +75,7 @@ class LocalModelStorage(ModelRegistryStorage):
         self.versions_dir = self.root_dir / "versions"
         self.pointer_path = self.root_dir / "current.json"
         self.drift_path = self.root_dir / "drift_status.json"
+        self.pipeline_path = self.root_dir / "pipeline_status.json"
         self.versions_dir.mkdir(parents=True, exist_ok=True)
 
     def save_version(
@@ -129,6 +140,22 @@ class LocalModelStorage(ModelRegistryStorage):
 
     def set_drift_status(self, drift_status: dict[str, Any]) -> None:
         self.drift_path.write_text(json.dumps(drift_status, indent=2), encoding="utf-8")
+
+    def get_pipeline_status(self) -> dict[str, Any]:
+        default = {
+            "last_daily_run_at": None,
+            "last_weekly_run_at": None,
+            "last_promotion": None,
+        }
+        if not self.pipeline_path.exists():
+            return default
+        data = json.loads(self.pipeline_path.read_text(encoding="utf-8"))
+        return {**default, **data}
+
+    def update_pipeline_status(self, patch: dict[str, Any]) -> dict[str, Any]:
+        merged = {**self.get_pipeline_status(), **patch}
+        self.pipeline_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        return merged
 
 
 class GridFSModelStorage(ModelRegistryStorage):
@@ -220,6 +247,20 @@ class GridFSModelStorage(ModelRegistryStorage):
 
     def set_drift_status(self, drift_status: dict[str, Any]) -> None:
         self.state_col.update_one({"_id": "drift"}, {"$set": drift_status}, upsert=True)
+
+    def get_pipeline_status(self) -> dict[str, Any]:
+        default = {
+            "last_daily_run_at": None,
+            "last_weekly_run_at": None,
+            "last_promotion": None,
+        }
+        doc = self.state_col.find_one({"_id": "pipeline"}, {"_id": 0})
+        return {**default, **(doc or {})}
+
+    def update_pipeline_status(self, patch: dict[str, Any]) -> dict[str, Any]:
+        merged = {**self.get_pipeline_status(), **patch}
+        self.state_col.update_one({"_id": "pipeline"}, {"$set": merged}, upsert=True)
+        return merged
 
 
 def build_storage_from_env() -> ModelRegistryStorage:

@@ -1,6 +1,6 @@
 import { config } from '../config/env.js';
 
-const DEFAULT_TIMEOUT_MS = 2000;
+const DEFAULT_TIMEOUT_MS = 10000;
 const CIRCUIT_FAILURE_THRESHOLD = 3;
 const CIRCUIT_COOLDOWN_MS = 30000;
 const MODEL_INFO_CACHE_MS = 60000;
@@ -26,7 +26,6 @@ export class MLClient {
   isCircuitOpen() {
     if (this.consecutiveFailures < CIRCUIT_FAILURE_THRESHOLD) return false;
     if (Date.now() - this.circuitOpenedAt >= CIRCUIT_COOLDOWN_MS) {
-      // Half-open probe allowed
       return false;
     }
     return true;
@@ -65,7 +64,7 @@ export class MLClient {
       ...(options.headers || {}),
     };
 
-    const maxAttempts = 2; // 1 initial attempt + 1 retry on transient error
+    const maxAttempts = 2;
     let lastError = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -85,7 +84,6 @@ export class MLClient {
 
         const errText = await res.text().catch(() => '');
         const err = new Error(`ML service HTTP ${res.status}: ${errText}`);
-        // Do not retry 4xx client/validation errors
         if (res.status >= 400 && res.status < 500) {
           this.recordFailure();
           throw err;
@@ -103,16 +101,12 @@ export class MLClient {
     throw lastError || new Error('ML service request failed.');
   }
 
-  async predict(payload) {
-    return await this._request('/predict', { method: 'POST', body: payload });
+  async getHealth() {
+    return await this._request('/health', { method: 'GET' });
   }
 
-  async predictBatch(items) {
-    return await this._request('/predict/batch', { method: 'POST', body: { items } });
-  }
-
-  async rollout(payload) {
-    return await this._request('/rollout', { method: 'POST', body: payload });
+  async forecastDay(payload) {
+    return await this._request('/forecast/day', { method: 'POST', body: payload });
   }
 
   async getModelInfo({ bypassCache = false } = {}) {

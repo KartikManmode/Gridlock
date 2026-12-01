@@ -1,91 +1,39 @@
-"""Pydantic request and response schemas for the Gridlock FastAPI ML service."""
+"""Pydantic request and response schemas for the Gridlock Day-Ahead ML Service."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
 
-class PredictRequest(BaseModel):
+class DayForecastZoneInput(BaseModel):
     geohash: Optional[str] = None
     zone_id: Optional[int] = None
-    as_of_ts: datetime
-    target_ts: Optional[datetime] = None
-    horizon_slots: Optional[int] = Field(default=None, ge=1, le=96)
-    lags_15m: List[Optional[float]] = Field(default_factory=list, max_length=4)
-    lag_24h: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    lag_7d: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    lag_24h_series: Optional[List[Optional[float]]] = None
-    lag_7d_series: Optional[List[Optional[float]]] = None
+    day_d_values: List[Optional[float]] = Field(default_factory=list, max_length=96)
+    day_d_minus_6_values: List[Optional[float]] = Field(default_factory=list, max_length=96)
     temperature: Optional[float] = Field(default=None, ge=-10.0, le=60.0)
     weather: Optional[str] = None
+    temperatures: Optional[List[Optional[float]]] = Field(default=None, max_length=96)
+    weathers: Optional[List[Optional[str]]] = Field(default=None, max_length=96)
 
     @model_validator(mode="after")
-    def validate_zone_and_target(self) -> "PredictRequest":
-        if not self.geohash and self.zone_id is None:
-            raise ValueError("Must provide either geohash or zone_id.")
-        if self.target_ts is None and self.horizon_slots is None:
-            self.horizon_slots = 1
-        return self
-
-
-class PredictResponse(BaseModel):
-    zone_id: int
-    geohash: str
-    as_of_ts: str
-    target_ts: str
-    horizon_slots: int
-    predicted_demand: float
-    p10: float
-    p90: float
-    model_confidence: float
-    congestion_index: float
-    model_version: str
-    model_source: str = "trained"
-    expert_breakdown: Dict[str, float]
-    fallback_features_used: List[str]
-
-
-class BatchPredictRequest(BaseModel):
-    items: List[PredictRequest] = Field(..., min_length=1, max_length=100)
-
-
-class BatchPredictResponse(BaseModel):
-    model_version: str
-    count: int
-    predictions: List[PredictResponse]
-
-
-class RolloutZoneInput(BaseModel):
-    geohash: Optional[str] = None
-    zone_id: Optional[int] = None
-    lags_15m: List[Optional[float]] = Field(default_factory=list, max_length=4)
-    lag_24h_series: Optional[List[Optional[float]]] = None
-    lag_7d_series: Optional[List[Optional[float]]] = None
-    temperature: Optional[float] = Field(default=None, ge=-10.0, le=60.0)
-    weather: Optional[str] = None
-    temperatures: Optional[List[Optional[float]]] = None
-    weathers: Optional[List[Optional[str]]] = None
-
-    @model_validator(mode="after")
-    def validate_zone(self) -> "RolloutZoneInput":
+    def validate_zone(self) -> "DayForecastZoneInput":
         if not self.geohash and self.zone_id is None:
             raise ValueError("Must provide either geohash or zone_id.")
         return self
 
 
-class RolloutRequest(BaseModel):
-    as_of_ts: datetime
-    horizon_slots: int = Field(default=96, ge=1, le=96)
-    zones: List[RolloutZoneInput] = Field(..., min_length=1, max_length=50)
+class DayForecastRequest(BaseModel):
+    target_date: date
+    zones: List[DayForecastZoneInput] = Field(..., min_length=1, max_length=50)
 
 
-class RolloutStepPoint(BaseModel):
-    step: int
+class DayForecastSlotPoint(BaseModel):
+    slot: int
     target_ts: str
-    predicted_demand: float
+    predicted: float
     p10: float
     p90: float
     model_confidence: float
@@ -94,18 +42,20 @@ class RolloutStepPoint(BaseModel):
     fallback_features_used: List[str]
 
 
-class RolloutZoneResult(BaseModel):
+class DayForecastZoneResult(BaseModel):
     zone_id: int
     geohash: str
-    points: List[RolloutStepPoint]
+    points: List[DayForecastSlotPoint]
+    fallback_features_used: List[str]
 
 
-class RolloutResponse(BaseModel):
+class DayForecastResponse(BaseModel):
+    target_date: str
     model_version: str
     model_source: str = "trained"
-    as_of_ts: str
-    horizon_slots: int
-    results: List[RolloutZoneResult]
+    issued_at: str
+    fallback_features_used: List[str]
+    results: List[DayForecastZoneResult]
 
 
 class HealthResponse(BaseModel):
@@ -113,22 +63,33 @@ class HealthResponse(BaseModel):
     loaded: bool
     model_version: Optional[str] = None
     rss_mb: float
+    error: Optional[str] = None
 
 
 class ModelInfoResponse(BaseModel):
     model_version: str
     loaded: bool
+    provisional: bool
+    synthetic_only: bool
     labels: List[str]
+    weeks_trained: int
     weeks_used: List[Dict[str, Any]]
     source_mix: Dict[str, Any]
     active_experts: List[str]
     blend_weights: Dict[str, float]
     post_processor_flags: Dict[str, bool]
     metrics_summary: Dict[str, Any]
-    per_horizon_metrics: Dict[str, Any]
+    fold_stats: Dict[str, Any]
+    weekday_vs_weekend: Dict[str, Any]
+    interval_coverage: Dict[str, Any]
     drift_status: Dict[str, Any]
     weather_limitation: str
     confidence_formula: str
+    last_daily_run_at: Optional[str] = None
+    last_weekly_run_at: Optional[str] = None
+    last_promotion: Optional[Dict[str, Any]] = None
+    stale_pipeline_warning: bool = False
+    stale_pipeline_reason: Optional[str] = None
 
 
 class ReloadResponse(BaseModel):
