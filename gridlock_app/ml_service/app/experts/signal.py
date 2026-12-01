@@ -1,4 +1,4 @@
-"""Signal Expert: Neural spatio-temporal embedding + LightGBM + CatBoost."""
+"""Signal Expert: Day-ahead neural embedding + LightGBM + CatBoost."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from app.experts.neural import BaseNeuralGBDTExpert, NeuralEmbeddingExtractor
 
 
 class SignalExpert(BaseNeuralGBDTExpert):
-    """Captures cyclical throughput and short-term momentum via neural embeddings + GBDT."""
+    """Captures cyclical time-of-day, day-of-week, and day-D signal patterns."""
 
     name = "signal"
 
@@ -18,7 +18,6 @@ class SignalExpert(BaseNeuralGBDTExpert):
                 temporal_dim=16,
                 epochs=6,
                 lr=1.5e-3,
-                jitter_lag1=False,
                 seed=seed,
             ),
             lgb_params=dict(
@@ -36,6 +35,7 @@ class SignalExpert(BaseNeuralGBDTExpert):
                 learning_rate=0.04,
                 depth=6,
                 verbose=False,
+                allow_writing_files=False,
                 thread_count=1,
                 random_seed=seed,
             ),

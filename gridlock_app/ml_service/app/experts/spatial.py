@@ -18,7 +18,6 @@ class SpatialExpert(BaseNeuralGBDTExpert):
                 temporal_dim=16,
                 epochs=6,
                 lr=2e-3,
-                jitter_lag1=False,
                 seed=seed + 1,
             ),
             lgb_params=dict(
@@ -37,6 +36,7 @@ class SpatialExpert(BaseNeuralGBDTExpert):
                 learning_rate=0.04,
                 depth=6,
                 verbose=False,
+                allow_writing_files=False,
                 thread_count=1,
                 random_seed=seed,
             ),

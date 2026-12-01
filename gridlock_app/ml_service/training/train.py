@@ -1,4 +1,4 @@
-"""CLI training entrypoint for Gridlock 4-expert demand forecaster.
+"""CLI training entrypoint for Gridlock day-ahead (D+1) 4-expert forecaster.
 
 Usage (from gridlock_app/ml_service):
     python -m training.train
@@ -29,28 +29,26 @@ from app.blend import (
     apply_post_processors,
     combine_predictions,
     fit_blend_weights,
-    fit_interval_quantiles,
-    horizon_bucket,
+    fit_hour_interval_quantiles,
     select_post_processors,
 )
 from app.features import (
+    ClimatologyStore,
     FEATURE_COLUMNS,
     IST,
     ORACLE_FEATURE_COLUMNS,
     SlotProfileStore,
 )
 from training.data import (
-    add_time_and_lag_features,
+    add_day_ahead_features,
     get_closed_weeks,
     load_weeks_dataframe,
 )
 from training.evaluate import (
     ALL_EXPERT_NAMES,
-    EVAL_HORIZONS,
     evaluate_forward_chaining,
     format_metrics_table,
     instantiate_experts,
-    rollout_model_predictions,
 )
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -79,7 +77,7 @@ def train_and_evaluate(
     model_version: str | None = None,
     skip_eval: bool = False,
 ) -> dict[str, Any]:
-    """Run forward-chaining evaluation, train final model bundle, and write artifacts."""
+    """Run day-ahead forward-chaining evaluation, train final bundle, save artifacts."""
     closed_weeks = get_closed_weeks(weekly_dir, max_weeks=max_weeks)
     if not closed_weeks:
         raise RuntimeError(f"No closed weekly files found in {weekly_dir}")
@@ -101,7 +99,7 @@ def train_and_evaluate(
         weekly_dir, zones_csv, week_labels=week_labels, closed_only=True
     )
 
-    # 1. Forward-chaining evaluation (only when >= 4 weeks so >= 3 earlier weeks exist)
+    # 1. Forward-chaining evaluation over days (requires >= 4 closed weeks so >= 3 earlier weeks exist)
     if not skip_eval and len(closed_weeks) >= 4:
         eval_result = evaluate_forward_chaining(full_df, closed_weeks, min_prior_weeks=3, seed=seed)
     else:
@@ -120,34 +118,37 @@ def train_and_evaluate(
 
     active_experts = eval_result.get("active_experts") or list(ALL_EXPERT_NAMES)
 
-    # 2. Fit inner split on weeks[:-1] -> weeks[-1] for final blend weights,
-    #    post-processor selection, and multi-horizon residual quantiles.
+    # 2. Inner split on weeks[:-1] -> weeks[-1] (using climatology weather) for final
+    #    blend weights, post-processors, and hourly P10/P90 residual quantiles.
     if len(week_labels) >= 2:
-        inner_train_weeks = week_labels[:-1]
+        inner_tr_weeks = week_labels[:-1]
         inner_val_week = week_labels[-1]
-        inner_train_raw = full_df[full_df["week"].isin(inner_train_weeks)].copy()
+        inner_tr_raw = full_df[full_df["week"].isin(inner_tr_weeks)].copy()
         inner_val_raw = full_df[full_df["week"] == inner_val_week].copy()
 
-        inner_profile = SlotProfileStore.fit(
-            inner_train_raw, use_dow_features=len(inner_train_weeks) >= 2
+        inner_profile = SlotProfileStore.fit(inner_tr_raw, use_dow_features=len(inner_tr_weeks) >= 2)
+        inner_clim = ClimatologyStore.fit(inner_tr_raw)
+
+        inner_tr_feat = add_day_ahead_features(
+            inner_tr_raw, inner_tr_raw, inner_profile, inner_clim,
+            use_dow_features=len(inner_tr_weeks) >= 2, use_climatology_weather=False,
         )
-        inner_train_feat = add_time_and_lag_features(
-            inner_train_raw,
-            inner_train_raw,
-            inner_profile,
-            use_dow_features=len(inner_train_weeks) >= 2,
-        )
-        inner_val_feat = add_time_and_lag_features(
-            inner_val_raw,
-            full_df,
-            inner_profile,
-            use_dow_features=len(inner_train_weeks) >= 2,
-        )
+        val_day_frames = []
+        for t_day in sorted(inner_val_raw["day_idx"].unique().tolist()):
+            ctx_lt_t = full_df[full_df["day_idx"] < t_day]
+            day_raw = inner_val_raw[inner_val_raw["day_idx"] == t_day]
+            val_day_frames.append(
+                add_day_ahead_features(
+                    day_raw, ctx_lt_t, inner_profile, inner_clim,
+                    use_dow_features=len(inner_tr_weeks) >= 2, use_climatology_weather=True,
+                )
+            )
+        inner_val_feat = pd.concat(val_day_frames, ignore_index=True)
 
         inner_experts = instantiate_experts(active_experts, seed=seed)
-        y_itr = inner_train_feat["demand"].to_numpy(dtype=np.float64)
+        y_itr = inner_tr_feat["demand"].to_numpy(dtype=np.float64)
         for exp in inner_experts.values():
-            exp.fit(inner_train_feat, y_itr)
+            exp.fit(inner_tr_feat, y_itr)
 
         inner_val_preds = {n: exp.predict(inner_val_feat) for n, exp in inner_experts.items()}
         y_ival = inner_val_feat["demand"].to_numpy(dtype=np.float64)
@@ -155,68 +156,34 @@ def train_and_evaluate(
 
         blend_ival = combine_predictions(inner_val_preds, learned_weights)
         pp_flags = select_post_processors(
-            blend_ival,
-            y_ival,
+            blend_ival, y_ival,
             inner_val_feat["zone_tier"].to_numpy(),
             inner_val_feat["weather_norm"].to_numpy(),
             inner_val_feat["temperature"].to_numpy(),
             inner_val_feat["capacity"].to_numpy(),
         )
-
-        # Residual quantiles across horizon buckets using inner_val rollouts
-        residuals_by_bucket: dict[str, list[np.ndarray]] = {
-            "1": [y_ival - apply_post_processors(
-                blend_ival,
-                inner_val_feat["zone_tier"].to_numpy(),
-                inner_val_feat["weather_norm"].to_numpy(),
-                inner_val_feat["temperature"].to_numpy(),
-                inner_val_feat["capacity"].to_numpy(),
-                pp_flags,
-            )],
-            "2-4": [],
-            "5-12": [],
-            "13-24": [],
-            "25-48": [],
-            "49-96": [],
-        }
-
-        val_slots = sorted(inner_val_raw["slot_idx"].unique().tolist())
-        rollout_horizons = (4, 12, 24, 48, 96)
-        origins = [s for s in val_slots[::12] if s + 96 <= val_slots[-1]]
-
-        def inner_blend_fn(sdf: pd.DataFrame) -> np.ndarray:
-            ep = {n: inner_experts[n].predict(sdf) for n in active_experts}
-            return apply_post_processors(
-                combine_predictions(ep, learned_weights),
-                sdf["zone_tier"].to_numpy(),
-                sdf["weather_norm"].to_numpy(),
-                sdf["temperature"].to_numpy(),
-                sdf["capacity"].to_numpy(),
-                pp_flags,
-            )
-
-        roll_res = rollout_model_predictions(
-            test_df=inner_val_raw,
-            context_df=full_df,
-            slot_profile_store=inner_profile,
-            origin_slots=origins,
-            horizons=rollout_horizons,
-            predict_fn=inner_blend_fn,
-            use_dow_features=len(inner_train_weeks) >= 2,
+        blend_ival_adj = apply_post_processors(
+            blend_ival,
+            inner_val_feat["zone_tier"].to_numpy(),
+            inner_val_feat["weather_norm"].to_numpy(),
+            inner_val_feat["temperature"].to_numpy(),
+            inner_val_feat["capacity"].to_numpy(),
+            pp_flags,
         )
-        for h in rollout_horizons:
-            yt_h, yp_h = roll_res[h]
-            residuals_by_bucket[horizon_bucket(h)].append(yt_h - yp_h)
-        interval_quantiles = fit_interval_quantiles(residuals_by_bucket)
+        interval_quantiles = fit_hour_interval_quantiles(
+            y_ival - blend_ival_adj, inner_val_feat["hour"].to_numpy(dtype=np.int64)
+        )
     else:
         learned_weights = {n: round(1.0 / len(active_experts), 6) for n in active_experts}
         pp_flags = dict(DEFAULT_POST_PROCESSOR_FLAGS)
-        interval_quantiles = fit_interval_quantiles({})
+        interval_quantiles = fit_hour_interval_quantiles(np.array([], dtype=np.float64))
 
     # 3. Train final production experts on ALL closed weeks
     final_profile = SlotProfileStore.fit(full_df, use_dow_features=use_dow_features)
-    final_feat = add_time_and_lag_features(
-        full_df, full_df, final_profile, use_dow_features=use_dow_features
+    final_clim = ClimatologyStore.fit(full_df)
+    final_feat = add_day_ahead_features(
+        full_df, full_df, final_profile, final_clim,
+        use_dow_features=use_dow_features, use_climatology_weather=False,
     )
     final_experts = instantiate_experts(active_experts, seed=seed)
     y_full = final_feat["demand"].to_numpy(dtype=np.float64)
@@ -230,24 +197,26 @@ def train_and_evaluate(
 
     bundle = {
         "version": version,
+        "mode": "day_ahead_d1",
         "experts": final_experts,
         "active_experts": active_experts,
         "blend_weights": learned_weights,
         "post_processor_flags": pp_flags,
         "interval_quantiles": interval_quantiles,
         "slot_profile_store": final_profile,
+        "climatology_store": final_clim,
         "zones_meta": zones_meta,
         "road_vocab": road_vocab,
         "use_dow_features": use_dow_features,
         "feature_columns": list(FEATURE_COLUMNS),
         "oracle_feature_columns": list(ORACLE_FEATURE_COLUMNS),
     }
-    bundle_path = output_dir / "model_bundle.pkl"
-    with bundle_path.open("wb") as f:
+    with (output_dir / "model_bundle.pkl").open("wb") as f:
         pickle.dump(bundle, f, protocol=pickle.HIGHEST_PROTOCOL)
 
     metrics_payload = {
         "model_version": version,
+        "mode": "day_ahead_d1",
         "generated_at": datetime.now(IST).isoformat(),
         "labels": labels,
         "weeks_used": [
@@ -271,15 +240,16 @@ def train_and_evaluate(
         "interval_quantiles": interval_quantiles,
         "evaluation": eval_result,
     }
-    metrics_path = output_dir / "metrics.json"
-    metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
+    (output_dir / "metrics.json").write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
 
     manifest_payload = {
         "model_version": version,
+        "mode": "day_ahead_d1",
         "created_at": datetime.now(IST).isoformat(),
         "git_sha": get_git_sha(repo_root),
         "seed": seed,
         "labels": labels,
+        "weeks_trained": len(closed_weeks),
         "use_dow_features": use_dow_features,
         "feature_columns": list(FEATURE_COLUMNS),
         "oracle_feature_columns": list(ORACLE_FEATURE_COLUMNS),
@@ -288,15 +258,18 @@ def train_and_evaluate(
         "blend_weights": learned_weights,
         "post_processor_flags": pp_flags,
         "interval_quantiles": interval_quantiles,
+        "interval_coverage": eval_result.get("interval_coverage", {}),
         "confidence_formula": "clip(1.0 - (P90 - P10), 0.05, 0.99)",
         "output_range": [0.02, 1.0],
         "weather_limitation": (
-            "Future target slots use requested weather/temperature or default to latest observed values."
+            "D+1 weather and temperature are unknown at forecast time; defaults to per-slot "
+            "climatology (mode weather, mean temperature) from training weeks unless overridden."
         ),
         "weeks_used": metrics_payload["weeks_used"],
         "source_mix": metrics_payload["source_mix"],
         "metrics_summary": eval_result.get("overall", {}),
-        "per_horizon_metrics": eval_result.get("per_horizon", {}),
+        "fold_stats": eval_result.get("fold_stats", {}),
+        "weekday_vs_weekend": eval_result.get("weekday_vs_weekend", {}),
         "library_versions": {
             "python": platform.python_version(),
             "numpy": np.__version__,
@@ -308,22 +281,20 @@ def train_and_evaluate(
             "torch": torch.__version__,
         },
     }
-    manifest_path = output_dir / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
+    (output_dir / "manifest.json").write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
 
     print("\n" + format_metrics_table(eval_result))
     print(f"\nLabels: {labels}")
     print(f"Learned Blend Weights: {learned_weights}")
     print(f"Post-Processors Enabled: {pp_flags}")
     print(f"Artifacts written to: {output_dir}")
-
     return manifest_payload
 
 
 def main() -> None:
     ml_dir = Path(__file__).resolve().parents[1]
     data_dir = ml_dir.parent / "data"
-    parser = argparse.ArgumentParser(description="Train and evaluate Gridlock 4-expert forecaster.")
+    parser = argparse.ArgumentParser(description="Train and evaluate Gridlock day-ahead forecaster.")
     parser.add_argument("--weekly-dir", type=Path, default=data_dir / "weekly")
     parser.add_argument("--zones-csv", type=Path, default=data_dir / "zones.csv")
     parser.add_argument("--output-dir", type=Path, default=ml_dir / "artifacts" / "local_current")
