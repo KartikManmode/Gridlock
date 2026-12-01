@@ -1,0 +1,226 @@
+"""Unit and end-to-end simulation tests for Phase 5/6:
+- IST/UTC ISO week boundary export
+- Forward-chaining zero-leakage check
+- Daily validation, evaluation, and 3-day drift flag
+- Weekly champion/challenger promotion, rejection, and rollback
+- Simulated end-to-end week (generate -> daily eval -> weekly retrain)
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+ML_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ML_ROOT.parents[1]
+if str(ML_ROOT) not in sys.path:
+    sys.path.insert(0, str(ML_ROOT))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from jobs.daily import (
+    evaluate_predictions_against_actuals,
+    update_drift_state,
+    validate_daily_readings,
+)
+from jobs.export_week import rows_to_canonical_csv
+from jobs.weekly_index import parse_iso_week_bounds, refresh_weekly_index
+from jobs.weekly_retrain import (
+    rollback_version,
+    run_weekly_retrain,
+    should_promote_challenger,
+)
+from registry.storage import LocalModelStorage
+from scripts.generate_bangalore_dataset import generate_week_rows, derive_week_seed
+from training.data import get_closed_weeks, load_weeks_dataframe
+from training.evaluate import evaluate_forward_chaining
+
+
+class TestPhase5And6Jobs(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp())
+        self.zones_csv = ML_ROOT.parent / "data" / "zones.csv"
+        self.real_weekly_dir = ML_ROOT.parent / "data" / "weekly"
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_ist_utc_week_boundary_export(self) -> None:
+        # 2026-11-29T18:15:00Z == 2026-11-29T23:45:00+05:30 (Sunday W48)
+        # 2026-11-29T18:30:00Z == 2026-11-30T00:00:00+05:30 (Monday W49)
+        s48, e48 = parse_iso_week_bounds("2026-W48")
+        s49, _ = parse_iso_week_bounds("2026-W49")
+        dt_w48_end = datetime(2026, 11, 29, 18, 15, tzinfo=timezone.utc).astimezone(s48.tzinfo)
+        dt_w49_start = datetime(2026, 11, 29, 18, 30, tzinfo=timezone.utc).astimezone(s49.tzinfo)
+        self.assertEqual(dt_w48_end, e48)
+        self.assertEqual(dt_w49_start, s49)
+
+        out_csv = self.tmp_dir / "2026-W49.csv"
+        cnt = rows_to_canonical_csv(
+            [
+                {
+                    "recorded_at": "2026-11-29T18:30:00Z",
+                    "geohash": "qp02zt",
+                    "capacity": 3500,
+                    "vehicle_count": 700,
+                    "weather_condition": "Sunny",
+                    "temperature": 21.0,
+                    "source": "sensor",
+                }
+            ],
+            out_csv,
+        )
+        self.assertEqual(cnt, 1)
+        content = out_csv.read_text(encoding="utf-8")
+        self.assertIn("2026-11-30T00:00:00+05:30", content)
+
+    def test_promotion_and_rejection_gates(self) -> None:
+        ok, _ = should_promote_challenger(
+            challenger_mae=0.015,
+            challenger_rmse=0.019,
+            persistence_mae=0.032,
+            persistence_rmse=0.043,
+            lag7d_mae=0.020,
+            lag7d_rmse=0.026,
+            champion_mae=0.0152,
+        )
+        self.assertTrue(ok)
+
+        # Reject if worse than champion by > 2% MAE
+        bad_champ, reason = should_promote_challenger(
+            challenger_mae=0.0160,  # > 0.015 * 1.02 = 0.0153
+            challenger_rmse=0.020,
+            persistence_mae=0.032,
+            persistence_rmse=0.043,
+            lag7d_mae=0.020,
+            lag7d_rmse=0.026,
+            champion_mae=0.0150,
+        )
+        self.assertFalse(bad_champ)
+        self.assertIn("exceeds champion threshold", reason)
+
+        # Reject if fails lag7d baseline
+        bad_base, reason2 = should_promote_challenger(
+            challenger_mae=0.025,
+            challenger_rmse=0.030,
+            persistence_mae=0.032,
+            persistence_rmse=0.043,
+            lag7d_mae=0.020,
+            lag7d_rmse=0.026,
+            champion_mae=None,
+        )
+        self.assertFalse(bad_base)
+        self.assertIn("lag_7d baseline", reason2)
+
+    def test_daily_validation_eval_and_3day_drift_flag(self) -> None:
+        val = validate_daily_readings([
+            {"recorded_at": "2026-11-30T03:45:00Z", "geohash": "qp02zt", "capacity": 3500, "vehicle_count": 1000},
+            {"recorded_at": "2026-11-30T03:47:00Z", "geohash": "qp02zt", "capacity": 3500, "vehicle_count": 1000},
+            {"recorded_at": "2026-11-30T04:00:00Z", "geohash": "qp02zt", "capacity": 3500, "vehicle_count": 9999},
+        ])
+        self.assertEqual(val["valid_rows"], 1)
+        self.assertEqual(len(val["invalid_rows"]), 2)
+
+        aggs, overall_mae = evaluate_predictions_against_actuals([
+            {"zone_id": 1, "horizon_slots": 1, "predicted_demand": 0.60, "actual_demand": 0.50, "model_version": "m1"},
+            {"zone_id": 1, "horizon_slots": 1, "predicted_demand": 0.40, "actual_demand": 0.30, "model_version": "m1"},
+        ])
+        self.assertAlmostEqual(overall_mae, 0.10, places=5)
+        self.assertAlmostEqual(aggs[0]["bias"], 0.10, places=5)
+
+        # 3 consecutive days > 1.5x validation MAE sets drift_detected=True
+        drift = {"drift_detected": False, "consecutive_drift_days": 0}
+        for d in (1, 2):
+            drift = update_drift_state(drift, date(2026, 12, d), daily_mae=0.04, validation_mae=0.02)
+            self.assertFalse(drift["drift_detected"])
+        drift = update_drift_state(drift, date(2026, 12, 3), daily_mae=0.04, validation_mae=0.02)
+        self.assertTrue(drift["drift_detected"])
+        self.assertEqual(drift["consecutive_drift_days"], 3)
+
+    def test_simulated_week_end_to_end_retrain_and_rollback(self) -> None:
+        # Copy W46, W47, W48 and generate a simulated closed W49 into temp weekly_dir
+        weekly_dir = self.tmp_dir / "weekly"
+        weekly_dir.mkdir(parents=True, exist_ok=True)
+        for wk in ("2026-W46", "2026-W47", "2026-W48"):
+            shutil.copy2(self.real_weekly_dir / f"{wk}.csv", weekly_dir / f"{wk}.csv")
+
+        # Generate W49 (Mon 2026-11-30) and force index status=closed for simulation test
+        rows_w49 = generate_week_rows(date(2026, 11, 30), derive_week_seed(42, "2026-W49"), week_idx=8)
+        import csv
+        from jobs.weekly_index import CANONICAL_FIELDS
+        with (weekly_dir / "2026-W49.csv").open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=CANONICAL_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows_w49)
+
+        # Mark all 4 weeks closed using a simulated clock after Sunday 2026-12-06 23:45 IST
+        from app.features import IST
+        sim_now = datetime(2026, 12, 7, 1, 0, tzinfo=IST)
+        idx = refresh_weekly_index(weekly_dir, self.zones_csv, now_ist=sim_now)
+        self.assertEqual(len(idx["weeks"]), 4)
+
+        # Verify forward-chaining has zero leakage (no training week >= test_week)
+        df, _, _ = load_weeks_dataframe(weekly_dir, self.zones_csv, closed_only=False)
+        closed_stub = [{**w, "status": "closed"} for w in idx["weeks"]]
+        fc_res = evaluate_forward_chaining(df, closed_stub, min_prior_weeks=3, rollout_stride=48)
+        for fold in fc_res["folds"]:
+            for tw in fold["train_weeks"]:
+                self.assertLess(tw, fold["test_week"])
+
+        # Seed a champion model_2026-W48 in LocalModelStorage, then retrain on W49
+        storage = LocalModelStorage(self.tmp_dir / "registry")
+        # Run bootstrap promote on W48 first
+        from training.train import train_and_evaluate
+        w48_only = self.tmp_dir / "w48_only"
+        w48_only.mkdir()
+        for wk in ("2026-W46", "2026-W47", "2026-W48"):
+            shutil.copy2(weekly_dir / f"{wk}.csv", w48_only / f"{wk}.csv")
+        refresh_weekly_index(w48_only, self.zones_csv, now_ist=sim_now)
+        out_w48 = self.tmp_dir / "out_w48"
+        m48 = train_and_evaluate(
+            weekly_dir=w48_only,
+            zones_csv=self.zones_csv,
+            output_dir=out_w48,
+            model_version="model_2026-W48",
+            skip_eval=True,
+        )
+        import json
+        storage.save_version(
+            "model_2026-W48",
+            (out_w48 / "model_bundle.pkl").read_bytes(),
+            m48,
+            json.loads((out_w48 / "metrics.json").read_text(encoding="utf-8")),
+        )
+        storage.set_current_version("model_2026-W48")
+
+        # Promote W49 via weekly_retrain (patch now_ist via closed check or use W48 if W49 open)
+        # Ensure W49 is treated as closed for the test by patching refresh_weekly_index inside weekly_retrain
+        import jobs.weekly_retrain as wr
+        orig_refresh = wr.refresh_weekly_index
+        wr.refresh_weekly_index = lambda wd, zc: orig_refresh(wd, zc, now_ist=sim_now)
+        try:
+            res = run_weekly_retrain(
+                target_week="2026-W49",
+                weekly_dir=weekly_dir,
+                zones_csv=self.zones_csv,
+                storage=storage,
+                skip_export=True,
+            )
+        finally:
+            wr.refresh_weekly_index = orig_refresh
+
+        self.assertTrue(res["promoted"], res)
+        self.assertEqual(storage.get_current_version(), "model_2026-W49")
+
+        # Rollback one command away
+        rb = rollback_version("model_2026-W48", storage=storage)
+        self.assertEqual(rb["status"], "rolled_back")
+        self.assertEqual(storage.get_current_version(), "model_2026-W48")
+
+
+if __name__ == "__main__":
+    unittest.main()
