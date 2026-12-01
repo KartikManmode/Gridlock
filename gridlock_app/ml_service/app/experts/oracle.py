@@ -1,8 +1,4 @@
-"""Oracle Expert: Seasonal historical memory anchor (lag_7d, lag_24h, slot_profile).
-
-Intentionally omits short-term lags (lag_1..lag_4) so it serves as an
-anti-drift anchor during multi-horizon recursive rollouts.
-"""
+"""Oracle Expert: Seasonal historical memory anchor (lag_7d, lag_24h, slot_profile)."""
 
 from __future__ import annotations
 

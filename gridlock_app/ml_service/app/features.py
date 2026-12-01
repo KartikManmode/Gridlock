@@ -1,8 +1,7 @@
-"""Single source of truth for Gridlock feature engineering (training & serving).
+"""Single source of truth for Gridlock day-ahead (D+1) feature engineering.
 
-All time features (hour, minute, day-of-week, weekend) are computed in
-Asia/Kolkata (IST). Missing slots are never silently forward-filled; lag
-imputation is explicitly flagged via `is_imputed`.
+Every feature for target day T uses ONLY rows with ts < T 00:00:00+05:30 (IST).
+No short-term lags (lag_1..lag_4) or recursive rollout state exist.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ import pandas as pd
 IST = ZoneInfo("Asia/Kolkata")
 MIN_DEMAND = 0.02
 MAX_DEMAND = 1.00
-MAX_IMPUTE_RUN_SLOTS = 4  # Max 1 hour backward fill before falling back to slot_profile
 
 WEATHER_MAP = {
     "SUNNY": 0,
@@ -48,7 +46,7 @@ ZONE_TIER_MAP = {
     "PERIPHERY": 2,
 }
 
-# Exact ordered feature list shared identically by training and serving
+# Exact ordered day-ahead feature list shared identically by training and serving
 FEATURE_COLUMNS: tuple[str, ...] = (
     "zone_id",
     "lat",
@@ -66,22 +64,18 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "dow_cos",
     "is_weekend",
     "is_holiday",
-    "lag_1",
-    "lag_2",
-    "lag_3",
-    "lag_4",
     "lag_24h",
     "lag_7d",
     "slot_profile",
-    "demand_velocity",
-    "demand_accel",
-    "rolling_mean_4",
+    "day_d_mean",
+    "day_d_peak",
+    "day_d_last_hour_mean",
     "is_imputed",
     "temperature",
     "weather_code",
 )
 
-# Features used by the Oracle expert (seasonal / non-short-term anchor)
+# Oracle expert features (seasonal anchor on lag_7d, lag_24h, slot_profile)
 ORACLE_FEATURE_COLUMNS: tuple[str, ...] = (
     "zone_id",
     "lat",
@@ -102,8 +96,23 @@ ORACLE_FEATURE_COLUMNS: tuple[str, ...] = (
     "lag_24h",
     "lag_7d",
     "slot_profile",
-    "temperature",
-    "weather_code",
+)
+
+# Day-ahead neural context vector columns (replaces old lag_1..lag_4 sequence)
+NEURAL_CONTEXT_COLUMNS: tuple[str, ...] = (
+    "lag_24h",
+    "lag_7d",
+    "slot_profile",
+    "day_d_mean",
+    "day_d_peak",
+    "day_d_last_hour_mean",
+    "hour_sin",
+    "hour_cos",
+    "minute_sin",
+    "minute_cos",
+    "dow_sin",
+    "dow_cos",
+    "is_weekend",
 )
 
 
@@ -180,7 +189,7 @@ class SlotProfileStore:
 
     @classmethod
     def fit(cls, df: pd.DataFrame, use_dow_features: bool = True) -> "SlotProfileStore":
-        """Fit strictly on training data (never test rows)."""
+        """Fit strictly on training data (ts < target day 00:00 IST)."""
         store = cls(use_dow_features=use_dow_features)
         if df.empty:
             return store
@@ -224,6 +233,44 @@ class SlotProfileStore:
         return out
 
 
+@dataclass
+class ClimatologyStore:
+    """Per-slot climatological weather & temperature from recent training weeks.
+
+    Because D+1 weather is unknown at forecast time, future slots default to
+    climatological per-slot weather (mode) and temperature (mean) unless an
+    explicit weather/temperature override is supplied.
+    """
+
+    temp_by_slot: dict[int, float] = field(default_factory=dict)
+    weather_by_slot: dict[int, str] = field(default_factory=dict)
+    default_temp: float = 25.0
+    default_weather: str = "Sunny"
+
+    @classmethod
+    def fit(cls, df: pd.DataFrame) -> "ClimatologyStore":
+        store = cls()
+        if df.empty:
+            return store
+
+        store.default_temp = float(df["temperature"].mean())
+        w_series = df["weather_norm"] if "weather_norm" in df.columns else df["weather"].map(normalize_weather)
+        mode_all = w_series.mode()
+        store.default_weather = str(mode_all.iloc[0]) if not mode_all.empty else "Sunny"
+
+        store.temp_by_slot = df.groupby("slot_of_day")["temperature"].mean().to_dict()
+        work = df.assign(_wn=w_series)
+        for slot, grp in work.groupby("slot_of_day"):
+            m = grp["_wn"].mode()
+            store.weather_by_slot[int(slot)] = str(m.iloc[0]) if not m.empty else store.default_weather
+        return store
+
+    def lookup(self, slot_of_day: int) -> tuple[float, str]:
+        temp = float(self.temp_by_slot.get(int(slot_of_day), self.default_temp))
+        weather = str(self.weather_by_slot.get(int(slot_of_day), self.default_weather))
+        return temp, weather
+
+
 def compute_time_features(dt_ist: datetime, use_dow_features: bool = True) -> dict[str, float]:
     """Compute cyclical IST time features and reserved holiday flag."""
     hour = dt_ist.hour
@@ -254,103 +301,130 @@ def compute_time_features(dt_ist: datetime, use_dow_features: bool = True) -> di
         "dow_sin": dow_sin,
         "dow_cos": dow_cos,
         "is_weekend": wknd_val,
-        "is_holiday": 0.0,  # Reserved for future calendar holiday integration
+        "is_holiday": 0.0,
     }
 
 
-def build_serving_feature_row(
+def compute_day_d_summaries(
+    day_d_values: list[float | None],
+    fallback_mean: float,
+) -> tuple[float, float, float, bool]:
+    """Compute (day_d_mean, day_d_peak, day_d_last_hour_mean, summary_imputed)."""
+    valid = [float(v) for v in day_d_values if v is not None and not (isinstance(v, float) and math.isnan(v))]
+    if not valid:
+        return float(fallback_mean), float(fallback_mean), float(fallback_mean), True
+
+    d_mean = float(np.mean(valid))
+    d_peak = float(np.max(valid))
+    last_hour = [
+        float(v)
+        for v in day_d_values[92:96]
+        if v is not None and not (isinstance(v, float) and math.isnan(v))
+    ]
+    d_last_hr = float(np.mean(last_hour)) if last_hour else d_mean
+    return d_mean, d_peak, d_last_hr, False
+
+
+def build_serving_day_rows(
     *,
     geohash: str,
-    target_ts: str | datetime,
+    target_date_str: str,
     zone_meta: dict[str, Any],
     slot_profile_store: SlotProfileStore,
-    lags_15m: list[float | None],
-    lag_24h: float | None = None,
-    lag_7d: float | None = None,
-    temperature: float | None = None,
-    weather: str | None = None,
+    climatology_store: ClimatologyStore,
+    day_d_values: list[float | None],
+    day_d_minus_6_values: list[float | None],
+    temperatures: list[float | None] | None = None,
+    weathers: list[str | None] | None = None,
     use_dow_features: bool = True,
-) -> tuple[dict[str, float], list[str]]:
-    """Build a single feature dictionary identical in schema to training rows.
+) -> tuple[list[dict[str, float]], list[str]]:
+    """Build 96 aligned feature dicts for target_date_str identical to training features.
 
-    Returns (feature_dict, fallback_features_used).
+    Returns (rows_96, fallback_features_used).
     """
-    dt_ist = parse_ist_datetime(target_ts)
-    t_feats = compute_time_features(dt_ist, use_dow_features=use_dow_features)
-    slot_of_day = int(t_feats["slot_of_day"])
-    dow = int(t_feats["dow"])
+    padded_d = (list(day_d_values) + [None] * 96)[:96]
+    padded_d6 = (list(day_d_minus_6_values) + [None] * 96)[:96]
+
+    d_mean, d_peak, d_last_hr, sum_imputed = compute_day_d_summaries(
+        padded_d, slot_profile_store.global_mean
+    )
+
+    fallbacks_set: set[str] = set()
+    if sum_imputed:
+        fallbacks_set.update(["day_d_mean", "day_d_peak", "day_d_last_hour_mean"])
+
+    rows: list[dict[str, float]] = []
+    base_dt = datetime.fromisoformat(f"{target_date_str}T00:00:00+05:30")
+    dow = base_dt.weekday()
     is_wknd = 1 if dow >= 5 else 0
 
-    slot_prof = slot_profile_store.lookup(geohash, dow, is_wknd, slot_of_day)
-    fallbacks: list[str] = []
+    for slot in range(96):
+        h = slot // 4
+        m = (slot % 4) * 15
+        dt_ist = base_dt.replace(hour=h, minute=m)
+        t_feats = compute_time_features(dt_ist, use_dow_features=use_dow_features)
+        slot_prof = slot_profile_store.lookup(geohash, dow, is_wknd, slot)
 
-    padded_lags = list(lags_15m[:4]) + [None] * max(0, 4 - len(lags_15m))
-    resolved_lags: list[float] = []
-    is_imputed = 0
+        is_imputed = 1.0 if sum_imputed else 0.0
 
-    for idx, val in enumerate(padded_lags):
-        if val is not None and not (isinstance(val, float) and math.isnan(val)):
-            resolved_lags.append(float(np.clip(val, 0.0, 1.0)))
+        raw_24h = padded_d[slot]
+        if raw_24h is None or (isinstance(raw_24h, float) and math.isnan(raw_24h)):
+            lag_24h = slot_prof
+            is_imputed = 1.0
+            fallbacks_set.add("lag_24h")
         else:
-            is_imputed = 1
-            fallback_val = resolved_lags[-1] if resolved_lags else slot_prof
-            resolved_lags.append(float(fallback_val))
-            fallbacks.append(f"lag_{idx + 1}")
+            lag_24h = float(np.clip(raw_24h, 0.0, 1.0))
 
-    if lag_24h is None or (isinstance(lag_24h, float) and math.isnan(lag_24h)):
-        resolved_24h = slot_prof
-        is_imputed = 1
-        fallbacks.append("lag_24h")
-    else:
-        resolved_24h = float(np.clip(lag_24h, 0.0, 1.0))
+        raw_7d = padded_d6[slot]
+        if raw_7d is None or (isinstance(raw_7d, float) and math.isnan(raw_7d)):
+            lag_7d = slot_prof
+            is_imputed = 1.0
+            fallbacks_set.add("lag_7d")
+        else:
+            lag_7d = float(np.clip(raw_7d, 0.0, 1.0))
 
-    if lag_7d is None or (isinstance(lag_7d, float) and math.isnan(lag_7d)):
-        resolved_7d = slot_prof
-        is_imputed = 1
-        fallbacks.append("lag_7d")
-    else:
-        resolved_7d = float(np.clip(lag_7d, 0.0, 1.0))
+        clim_temp, clim_weather = climatology_store.lookup(slot)
+        if temperatures and slot < len(temperatures) and temperatures[slot] is not None:
+            temp_val = float(temperatures[slot])
+        else:
+            temp_val = clim_temp
+            fallbacks_set.add("climatology_temperature")
 
-    l1, l2, l3, l4 = resolved_lags
-    velocity = l1 - l2
-    accel = velocity - (l2 - l3)
-    rolling_mean = (l1 + l2 + l3 + l4) / 4.0
+        if weathers and slot < len(weathers) and weathers[slot] is not None:
+            weather_val = str(weathers[slot])
+        else:
+            weather_val = clim_weather
+            fallbacks_set.add("climatology_weather")
 
-    temp_val = float(temperature) if temperature is not None else 26.5
-    weather_code = float(encode_weather(weather))
+        rows.append({
+            "zone_id": float(zone_meta["zone_id"]),
+            "lat": float(zone_meta["lat"]),
+            "lon": float(zone_meta["lon"]),
+            "capacity": float(zone_meta["capacity"]),
+            "lanes": float(zone_meta["lanes"]),
+            "large_vehicles_code": float(zone_meta["large_vehicles_code"]),
+            "road_type_code": float(zone_meta["road_type_code"]),
+            "zone_tier_code": float(zone_meta["zone_tier_code"]),
+            "hour_sin": t_feats["hour_sin"],
+            "hour_cos": t_feats["hour_cos"],
+            "minute_sin": t_feats["minute_sin"],
+            "minute_cos": t_feats["minute_cos"],
+            "dow_sin": t_feats["dow_sin"],
+            "dow_cos": t_feats["dow_cos"],
+            "is_weekend": t_feats["is_weekend"],
+            "is_holiday": t_feats["is_holiday"],
+            "lag_24h": lag_24h,
+            "lag_7d": lag_7d,
+            "slot_profile": slot_prof,
+            "day_d_mean": d_mean,
+            "day_d_peak": d_peak,
+            "day_d_last_hour_mean": d_last_hr,
+            "is_imputed": is_imputed,
+            "temperature": temp_val,
+            "weather_code": float(encode_weather(weather_val)),
+        })
 
-    row = {
-        "zone_id": float(zone_meta["zone_id"]),
-        "lat": float(zone_meta["lat"]),
-        "lon": float(zone_meta["lon"]),
-        "capacity": float(zone_meta["capacity"]),
-        "lanes": float(zone_meta["lanes"]),
-        "large_vehicles_code": float(zone_meta["large_vehicles_code"]),
-        "road_type_code": float(zone_meta["road_type_code"]),
-        "zone_tier_code": float(zone_meta["zone_tier_code"]),
-        "hour_sin": t_feats["hour_sin"],
-        "hour_cos": t_feats["hour_cos"],
-        "minute_sin": t_feats["minute_sin"],
-        "minute_cos": t_feats["minute_cos"],
-        "dow_sin": t_feats["dow_sin"],
-        "dow_cos": t_feats["dow_cos"],
-        "is_weekend": t_feats["is_weekend"],
-        "is_holiday": t_feats["is_holiday"],
-        "lag_1": l1,
-        "lag_2": l2,
-        "lag_3": l3,
-        "lag_4": l4,
-        "lag_24h": resolved_24h,
-        "lag_7d": resolved_7d,
-        "slot_profile": slot_prof,
-        "demand_velocity": velocity,
-        "demand_accel": accel,
-        "rolling_mean_4": rolling_mean,
-        "is_imputed": float(is_imputed),
-        "temperature": temp_val,
-        "weather_code": weather_code,
-    }
-    return row, fallbacks
+    return rows, sorted(fallbacks_set)
 
 
 def build_feature_matrix(df: pd.DataFrame, columns: tuple[str, ...] = FEATURE_COLUMNS) -> np.ndarray:
@@ -358,35 +432,6 @@ def build_feature_matrix(df: pd.DataFrame, columns: tuple[str, ...] = FEATURE_CO
     return df[list(columns)].to_numpy(dtype=np.float32)
 
 
-def extract_neural_seq_array(df: pd.DataFrame) -> np.ndarray:
-    """Build [N, 20] lag sequence tensor input matching the ported neural extractor.
-
-    For each step k in (4, 3, 2, 1):
-    [lag_k, hour_sin_lag_k, hour_cos_lag_k, minute_sin_lag_k, minute_cos_lag_k].
-    Uses one identical code path for both training and serving.
-    """
-    minute_of_day = np.round(
-        (
-            np.arctan2(
-                df["minute_sin"].to_numpy(dtype=np.float64),
-                df["minute_cos"].to_numpy(dtype=np.float64),
-            )
-            / (2.0 * np.pi)
-            * 1440.0
-        )
-        % 1440.0
-    ).astype(np.int64) % 1440
-
-    blocks = []
-    for k in (4, 3, 2, 1):
-        lag_mod = (minute_of_day - k * 15) % 1440
-        lag_hour = lag_mod // 60
-        block = np.column_stack([
-            df[f"lag_{k}"].to_numpy(dtype=np.float32),
-            np.sin(2.0 * np.pi * lag_hour / 24.0).astype(np.float32),
-            np.cos(2.0 * np.pi * lag_hour / 24.0).astype(np.float32),
-            np.sin(2.0 * np.pi * lag_mod / 1440.0).astype(np.float32),
-            np.cos(2.0 * np.pi * lag_mod / 1440.0).astype(np.float32),
-        ])
-        blocks.append(block)
-    return np.hstack(blocks).astype(np.float32)
+def extract_neural_context_array(df: pd.DataFrame) -> np.ndarray:
+    """Build [N, len(NEURAL_CONTEXT_COLUMNS)] day-ahead context tensor."""
+    return df[list(NEURAL_CONTEXT_COLUMNS)].to_numpy(dtype=np.float32)

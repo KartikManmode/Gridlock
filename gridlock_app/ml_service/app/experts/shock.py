@@ -1,4 +1,4 @@
-"""Shock Expert: Huber loss + asymmetric high-demand weights + lag-1 jitter."""
+"""Shock Expert (Day-Ahead): Huber loss + high-demand sample weighting (no lag-1 jitter)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from app.experts.neural import BaseNeuralGBDTExpert, NeuralEmbeddingExtractor
 
 
 class ShockExpert(BaseNeuralGBDTExpert):
-    """Anomaly-aware model prioritizing peak surges and sudden shifts."""
+    """Prioritizes peak congestion demand (> 0.70) and strong week-over-week shifts."""
 
     name = "shock"
 
@@ -22,7 +22,6 @@ class ShockExpert(BaseNeuralGBDTExpert):
                 temporal_dim=16,
                 epochs=8,
                 lr=1.5e-3,
-                jitter_lag1=True,
                 seed=seed + 2,
             ),
             lgb_params=dict(
@@ -39,6 +38,7 @@ class ShockExpert(BaseNeuralGBDTExpert):
                 learning_rate=0.04,
                 depth=6,
                 verbose=False,
+                allow_writing_files=False,
                 thread_count=1,
                 random_seed=seed,
             ),
@@ -47,6 +47,6 @@ class ShockExpert(BaseNeuralGBDTExpert):
     def _sample_weights(self, df: pd.DataFrame, y: np.ndarray) -> np.ndarray:
         weights = np.ones(len(df), dtype=np.float64)
         weights[y > 0.70] *= self.shock_weight
-        lag1 = df["lag_1"].to_numpy(dtype=np.float64)
-        weights[np.abs(y - lag1) > 0.20] *= self.shock_weight
+        lag7d = df["lag_7d"].to_numpy(dtype=np.float64)
+        weights[np.abs(y - lag7d) > 0.15] *= self.shock_weight
         return weights

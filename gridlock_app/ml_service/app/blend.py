@@ -1,4 +1,4 @@
-"""Learned expert blending, optional post-processors, and prediction intervals."""
+"""Learned expert blending, optional post-processors, and P10-P90 intervals."""
 
 from __future__ import annotations
 
@@ -13,22 +13,10 @@ DEFAULT_POST_PROCESSOR_FLAGS = {
     "extreme_heat": False,
 }
 
-HORIZON_BUCKETS: tuple[tuple[str, int, int], ...] = (
-    ("1", 1, 1),
-    ("2-4", 2, 4),
-    ("5-12", 5, 12),
-    ("13-24", 13, 24),
-    ("25-48", 25, 48),
-    ("49-96", 49, 96),
-)
 
-
-def horizon_bucket(horizon_slots: int) -> str:
-    h = max(1, int(horizon_slots))
-    for label, lo, hi in HORIZON_BUCKETS:
-        if lo <= h <= hi:
-            return label
-    return "49-96"
+def horizon_bucket(horizon_slots: int = 96) -> str:
+    """Day-ahead forecaster uses a single D+1 horizon bucket."""
+    return "D+1"
 
 
 def fit_blend_weights(
@@ -62,10 +50,7 @@ def fit_blend_weights(
     )
     w_opt = np.clip(res.x if res.success else w0, 0.0, 1.0)
     total = float(np.sum(w_opt))
-    if total <= 0.0:
-        w_opt = w0
-    else:
-        w_opt = w_opt / total
+    w_opt = w0 if total <= 0.0 else (w_opt / total)
     return {name: round(float(w), 6) for name, w in zip(expert_order, w_opt)}
 
 
@@ -93,7 +78,7 @@ def apply_post_processors(
     capacities: np.ndarray,
     flags: dict[str, bool] | None = None,
 ) -> np.ndarray:
-    """Apply competition-tuned post-processors ONLY when explicitly enabled in flags."""
+    """Apply post-processors ONLY when explicitly enabled in flags."""
     active = {**DEFAULT_POST_PROCESSOR_FLAGS, **(flags or {})}
     out = np.asarray(preds, dtype=np.float64).copy()
 
@@ -141,48 +126,47 @@ def select_post_processors(
     return selected
 
 
-def fit_interval_quantiles(residuals_by_bucket: dict[str, list[np.ndarray] | np.ndarray]) -> dict[str, dict[str, float]]:
-    """Compute empirical P10/P90 residual quantiles per horizon bucket from validation residuals."""
+def fit_hour_interval_quantiles(
+    residuals: np.ndarray,
+    hours: np.ndarray | None = None,
+) -> dict[str, dict[str, float]]:
+    """Compute empirical P10/P90 residual quantiles by hour-of-day (0..23) + default."""
+    res_arr = np.asarray(residuals, dtype=np.float64)
     quantiles: dict[str, dict[str, float]] = {}
-    all_res = []
 
-    for bucket, res_vals in residuals_by_bucket.items():
-        if isinstance(res_vals, list):
-            arr = np.concatenate(res_vals) if res_vals else np.array([], dtype=np.float64)
-        else:
-            arr = np.asarray(res_vals, dtype=np.float64)
-        if arr.size == 0:
-            continue
-        all_res.append(arr)
-        q10 = float(np.quantile(arr, 0.10))
-        q90 = float(np.quantile(arr, 0.90))
-        quantiles[bucket] = {"q10": round(q10, 6), "q90": round(q90, 6), "n": int(arr.size)}
-
-    if all_res:
-        merged = np.concatenate(all_res)
-        quantiles["default"] = {
-            "q10": round(float(np.quantile(merged, 0.10)), 6),
-            "q90": round(float(np.quantile(merged, 0.90)), 6),
-            "n": int(merged.size),
-        }
-    else:
+    if res_arr.size == 0:
         quantiles["default"] = {"q10": -0.05, "q90": 0.05, "n": 0}
+        return quantiles
 
+    if hours is not None:
+        hr_arr = np.asarray(hours, dtype=np.int64)
+        for h in range(24):
+            sub = res_arr[hr_arr == h]
+            if sub.size >= 20:
+                quantiles[str(h)] = {
+                    "q10": round(float(np.quantile(sub, 0.10)), 6),
+                    "q90": round(float(np.quantile(sub, 0.90)), 6),
+                    "n": int(sub.size),
+                }
+
+    quantiles["default"] = {
+        "q10": round(float(np.quantile(res_arr, 0.10)), 6),
+        "q90": round(float(np.quantile(res_arr, 0.90)), 6),
+        "n": int(res_arr.size),
+    }
     return quantiles
 
 
 def compute_interval_and_confidence(
     pred: float,
-    horizon_slots: int,
+    hour: int,
     quantiles: dict[str, dict[str, float]],
 ) -> tuple[float, float, float]:
-    """Compute (p10, p90, model_confidence) from validation residual quantiles.
+    """Compute (p10, p90, model_confidence) from hourly validation residual quantiles.
 
-    Formula: model_confidence = clip(1.0 - (p90 - p10), 0.05, 0.99).
+    Formula: model_confidence = clip(1.0 - (P90 - P10), 0.05, 0.99).
     """
-    bucket = horizon_bucket(horizon_slots)
-    q = quantiles.get(bucket) or quantiles.get("default") or {"q10": -0.05, "q90": 0.05}
-
+    q = quantiles.get(str(int(hour))) or quantiles.get("default") or {"q10": -0.05, "q90": 0.05}
     p10 = float(np.clip(pred + q["q10"], MIN_DEMAND, MAX_DEMAND))
     p90 = float(np.clip(pred + q["q90"], MIN_DEMAND, MAX_DEMAND))
     if p10 > p90:
