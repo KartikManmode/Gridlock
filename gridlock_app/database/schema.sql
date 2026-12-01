@@ -75,6 +75,19 @@ CREATE TABLE IF NOT EXISTS enforcement_dispatches (
     resolved_at TIMESTAMP WITH TIME ZONE CHECK (resolved_at IS NULL OR resolved_at >= dispatch_time)
 );
 
+CREATE TABLE IF NOT EXISTS forecast_evaluation (
+    id BIGSERIAL PRIMARY KEY,
+    eval_date DATE NOT NULL,
+    zone_id INTEGER NOT NULL REFERENCES zones(id) ON DELETE CASCADE,
+    horizon_bucket VARCHAR(16) NOT NULL,
+    sample_count INTEGER NOT NULL CHECK (sample_count >= 0),
+    mae DECIMAL(8, 6) NOT NULL,
+    bias DECIMAL(8, 6) NOT NULL,
+    model_version VARCHAR(64),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    UNIQUE (eval_date, zone_id, horizon_bucket)
+);
+
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_sensor_records_zone_time ON traffic_sensor_records(zone_id, recorded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_incidents_zone_status ON incident_violations(zone_id, status);

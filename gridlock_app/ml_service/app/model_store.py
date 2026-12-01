@@ -1,4 +1,4 @@
-"""Model artifact & metadata loader (local directory or MongoDB GridFS registry)."""
+"""Model artifact & metadata loader (GridFS registry, local registry, or local_current)."""
 
 from __future__ import annotations
 
@@ -34,14 +34,13 @@ def load_predictor_from_local(artifact_dir: Path) -> tuple[ModelPredictor, dict[
 
 
 def load_current_predictor() -> tuple[ModelPredictor, dict[str, Any]]:
-    """Load active model from GridFS registry (if configured) or local artifact dir."""
+    """Load active model from configured registry storage or fallback to local_current."""
     ml_root = Path(__file__).resolve().parents[1]
     default_dir = ml_root / "artifacts" / "local_current"
     artifact_dir = Path(os.environ.get("MODEL_ARTIFACT_DIR", str(default_dir)))
-    mongo_uri = os.environ.get("MONGODB_URI", "").strip()
-    prefer_local = os.environ.get("MODEL_SOURCE_LOCAL", "false").lower() == "true"
+    prefer_local_dir = os.environ.get("MODEL_SOURCE_LOCAL", "false").lower() == "true"
 
-    if mongo_uri and not prefer_local:
+    if not prefer_local_dir:
         try:
             from registry.storage import build_storage_from_env
 
@@ -51,6 +50,6 @@ def load_current_predictor() -> tuple[ModelPredictor, dict[str, Any]]:
                 bundle, manifest, drift_status = current
                 return ModelPredictor(bundle, manifest), drift_status
         except Exception as err:
-            print(f"[ModelStore] GridFS load failed ({err}); falling back to local artifacts.")
+            print(f"[ModelStore] Registry load skipped ({err}); falling back to local_current.")
 
     return load_predictor_from_local(artifact_dir)

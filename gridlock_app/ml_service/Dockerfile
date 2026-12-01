@@ -14,10 +14,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-serve.txt .
-RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-serve.txt
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-serve.txt \
+    && pip install --no-cache-dir psycopg2-binary
 
 COPY app ./app
 COPY registry ./registry
+COPY jobs ./jobs
+COPY training ./training
 COPY artifacts ./artifacts
 
 EXPOSE 8001
