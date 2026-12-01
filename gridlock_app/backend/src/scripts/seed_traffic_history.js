@@ -38,6 +38,7 @@ function getWeeklyFilesToSeed(weeklyDir, maxWeeks = 8) {
 
 async function seedHistory() {
   console.log('Seeding up to last 8 closed weekly CSVs into PostgreSQL traffic_sensor_records...');
+  let exitCode = 0;
 
   try {
     const weeklyDir = resolveWeeklyDir();
@@ -67,7 +68,8 @@ async function seedHistory() {
 
         const demand = Math.min(1.0, Math.max(0.0, parseFloat(demandStr)));
         const vehicleCount = parseInt(vehicleCountStr, 10);
-        const temperature = parseFloat(tempStr) || 26.5;
+        const parsedTemp = parseFloat(tempStr);
+        const temperature = Number.isFinite(parsedTemp) ? parsedTemp : 26.5;
         const speed = Math.max(10, Math.round(65.0 * (1.0 - demand * 0.75)));
         const weatherCond = (weather || 'Sunny').trim();
         const src = source === 'sensor' ? 'sensor' : 'synthetic';
@@ -124,10 +126,10 @@ async function seedHistory() {
     console.log(`========================================`);
   } catch (err) {
     console.error('Backfill failed:', err);
-    process.exit(1);
+    exitCode = 1;
   } finally {
     if (db.pool) await db.pool.end();
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 

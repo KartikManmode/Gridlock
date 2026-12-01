@@ -122,6 +122,20 @@ def export_week(
                 (start_utc, end_utc),
             )
             fetched = cur.fetchall()
+            if not zones_csv.exists():
+                cur.execute(
+                    """
+                    SELECT id, geohash, junction_name, latitude, longitude, capacity, zone_tier
+                    FROM zones ORDER BY id ASC
+                    """
+                )
+                zrows = cur.fetchall()
+                zones_csv.parent.mkdir(parents=True, exist_ok=True)
+                with zones_csv.open("w", encoding="utf-8", newline="") as zf:
+                    zw = csv.writer(zf)
+                    zw.writerow(["zone_id", "geohash", "junction_name", "lat", "lon", "capacity", "lanes", "large_vehicles", "road_type", "zone_tier"])
+                    for zid, gh, jname, lat, lon, cap, tier in zrows:
+                        zw.writerow([zid, gh, jname, lat, lon, cap, 4, "Yes", "Arterial", tier or "Core City"])
     finally:
         conn.close()
 
@@ -151,6 +165,13 @@ def export_week(
 
 
 def main() -> None:
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+    except ImportError:
+        pass
+
     app_data_dir = Path(__file__).resolve().parents[2] / "data"
     parser = argparse.ArgumentParser(description="Export a week of sensor readings from Postgres to CSV.")
     parser.add_argument("--week", required=True, help="ISO week label, e.g. 2026-W49")

@@ -1,4 +1,4 @@
-"""Model artifact & metadata loader (GridFS registry, local registry, or local_current)."""
+"""Model artifact & metadata loader (GridFS registry, local registry, or local artifact dir)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from typing import Any
 from app.inference import ModelPredictor
 
 
-def load_predictor_from_local(artifact_dir: Path) -> tuple[ModelPredictor, dict[str, Any]]:
+def load_predictor_from_local(
+    artifact_dir: Path,
+) -> tuple[ModelPredictor, dict[str, Any], dict[str, Any]]:
     bundle_path = artifact_dir / "model_bundle.pkl"
     manifest_path = artifact_dir / "manifest.json"
     if not bundle_path.exists():
@@ -30,26 +32,41 @@ def load_predictor_from_local(artifact_dir: Path) -> tuple[ModelPredictor, dict[
         if drift_path.exists()
         else {"drift_detected": False, "consecutive_drift_days": 0}
     )
-    return ModelPredictor(bundle, manifest), drift_status
+
+    pipeline_path = artifact_dir / "pipeline_status.json"
+    pipeline_status = (
+        json.loads(pipeline_path.read_text(encoding="utf-8"))
+        if pipeline_path.exists()
+        else {
+            "last_daily_run_at": None,
+            "last_weekly_run_at": None,
+            "last_promotion": None,
+        }
+    )
+    return ModelPredictor(bundle, manifest), drift_status, pipeline_status
 
 
-def load_current_predictor() -> tuple[ModelPredictor, dict[str, Any]]:
-    """Load active model from configured registry storage or fallback to local_current."""
+def load_current_predictor() -> tuple[ModelPredictor, dict[str, Any], dict[str, Any]]:
+    """Load active model from registry storage or explicit local directory.
+
+    Never falls back silently when registry is empty or unreachable.
+    """
     ml_root = Path(__file__).resolve().parents[1]
     default_dir = ml_root / "artifacts" / "local_current"
     artifact_dir = Path(os.environ.get("MODEL_ARTIFACT_DIR", str(default_dir)))
     prefer_local_dir = os.environ.get("MODEL_SOURCE_LOCAL", "false").lower() == "true"
 
-    if not prefer_local_dir:
-        try:
-            from registry.storage import build_storage_from_env
+    if prefer_local_dir:
+        return load_predictor_from_local(artifact_dir)
 
-            storage = build_storage_from_env()
-            current = storage.load_current()
-            if current is not None:
-                bundle, manifest, drift_status = current
-                return ModelPredictor(bundle, manifest), drift_status
-        except Exception as err:
-            print(f"[ModelStore] Registry load skipped ({err}); falling back to local_current.")
+    from registry.storage import build_storage_from_env
 
-    return load_predictor_from_local(artifact_dir)
+    storage = build_storage_from_env()
+    current = storage.load_current()
+    if current is None:
+        raise RuntimeError(
+            "Model registry has no 'current' model version promoted yet."
+        )
+    bundle, manifest, drift_status = current
+    pipeline_status = storage.get_pipeline_status()
+    return ModelPredictor(bundle, manifest), drift_status, pipeline_status

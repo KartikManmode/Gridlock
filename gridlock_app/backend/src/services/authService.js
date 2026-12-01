@@ -50,7 +50,10 @@ export class AuthService {
     if (!storedHash) return false;
     // Support both new "salt:hash" format and legacy global-salt hashes
     if (storedHash.includes(':')) {
-      const [salt, hash] = storedHash.split(':');
+      const parts = storedHash.split(':');
+      const salt = parts[0];
+      const hash = parts[1];
+      if (!salt || !hash || parts.length !== 2) return false;
       const computed = crypto
         .pbkdf2Sync(password, salt, 100000, 32, 'sha256')
         .toString('hex');

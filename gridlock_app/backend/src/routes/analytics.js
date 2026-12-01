@@ -14,4 +14,6 @@ router.get(
   AnalyticsController.getHealth
 );
 
+router.get('/pipeline', AnalyticsController.getPipelineHealth);
+
 export default router;

@@ -18,4 +18,13 @@ export class AnalyticsController {
       return res.status(500).json({ detail: err.message });
     }
   }
+
+  static async getPipelineHealth(req, res) {
+    try {
+      const pipeline = await AnalyticsService.getPipelineHealth();
+      return res.json(pipeline);
+    } catch (err) {
+      return res.status(500).json({ detail: err.message });
+    }
+  }
 }

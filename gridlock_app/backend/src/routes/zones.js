@@ -13,7 +13,7 @@ router.get('/zones/:zone_id', ZoneController.getZoneById);
 
 router.post(
   '/zones',
-  checkPermission('zones:manage'),
+  checkPermission('zones:manage', { required: true }),
   validateBody(['geohash', 'junction_name']),
   ZoneController.createZone
 );

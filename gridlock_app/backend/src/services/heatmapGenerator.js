@@ -12,11 +12,16 @@ export class HeatmapGenerator {
     };
 
     return rows.map((r) => {
-      const baseW = levelWeights[r.current_congestion_level] || 0.30;
-      const predW = parseFloat(r.latest_forecast_volume) || 0.35;
+      const baseW = levelWeights[r.current_congestion_level] ?? 0.25;
+      const parsedPred =
+        r.latest_forecast_volume !== null && r.latest_forecast_volume !== undefined
+          ? parseFloat(r.latest_forecast_volume)
+          : NaN;
+      const hasForecast = Number.isFinite(parsedPred);
+      const predW = hasForecast ? parsedPred : baseW;
       const violBump = Math.min(0.2, (parseInt(r.active_violations, 10) || 0) * 0.05);
 
-      const finalWeight = Math.min(1.0, Math.max(0.05, baseW * 0.5 + predW * 0.4 + violBump));
+      const finalWeight = Math.min(1.0, Math.max(0.05, baseW * 0.4 + predW * 0.5 + violBump));
 
       return {
         zone_id: r.zone_id,
@@ -26,7 +31,7 @@ export class HeatmapGenerator {
         longitude: parseFloat(r.longitude),
         weight: parseFloat(finalWeight.toFixed(3)),
         congestion_level: r.current_congestion_level,
-        latest_forecast_volume: parseFloat(predW.toFixed(3)),
+        latest_forecast_volume: hasForecast ? parseFloat(predW.toFixed(3)) : null,
         active_violations: parseInt(r.active_violations, 10) || 0,
       };
     });

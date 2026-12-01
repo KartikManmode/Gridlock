@@ -1,9 +1,11 @@
-"""Unit tests for Phase 3 FastAPI ML service endpoints, auth, and fallbacks."""
+"""Unit tests for v3 Day-Ahead FastAPI ML service endpoints, auth, and empty-start guards."""
 
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,13 +15,16 @@ ML_ROOT = Path(__file__).resolve().parents[1]
 if str(ML_ROOT) not in sys.path:
     sys.path.insert(0, str(ML_ROOT))
 
-from app.main import app, state
+os.environ.setdefault("MODEL_SOURCE_LOCAL", "true")
+
+from app.main import app, reload_model_state, state
 
 
 class TestPhase3FastAPIService(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         os.environ["ML_INTERNAL_KEY"] = "test-internal-key"
+        os.environ["MODEL_SOURCE_LOCAL"] = "true"
         cls.client = TestClient(app)
         cls.client.__enter__()
 
@@ -42,79 +47,95 @@ class TestPhase3FastAPIService(unittest.TestCase):
         finally:
             state.predictor = saved_pred
 
-    def test_internal_key_required(self) -> None:
+    def test_no_empty_start_raises_on_empty_registry(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        old_local = os.environ.get("MODEL_SOURCE_LOCAL")
+        old_reg = os.environ.get("MODEL_REGISTRY_LOCAL")
+        old_dir = os.environ.get("LOCAL_REGISTRY_DIR")
+        old_mongo = os.environ.get("MONGODB_URI")
+        try:
+            os.environ["MODEL_SOURCE_LOCAL"] = "false"
+            os.environ["MODEL_REGISTRY_LOCAL"] = "true"
+            os.environ["LOCAL_REGISTRY_DIR"] = str(tmp)
+            os.environ["MONGODB_URI"] = ""
+            with self.assertRaises(RuntimeError):
+                reload_model_state()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if old_local is None:
+                os.environ.pop("MODEL_SOURCE_LOCAL", None)
+            else:
+                os.environ["MODEL_SOURCE_LOCAL"] = old_local
+            if old_reg is None:
+                os.environ.pop("MODEL_REGISTRY_LOCAL", None)
+            else:
+                os.environ["MODEL_REGISTRY_LOCAL"] = old_reg
+            if old_dir is None:
+                os.environ.pop("LOCAL_REGISTRY_DIR", None)
+            else:
+                os.environ["LOCAL_REGISTRY_DIR"] = old_dir
+            if old_mongo is None:
+                os.environ.pop("MONGODB_URI", None)
+            else:
+                os.environ["MONGODB_URI"] = old_mongo
+            reload_model_state()
+
+    def test_internal_key_required_and_model_info_fields(self) -> None:
         res = self.client.get("/model/info")
         self.assertEqual(res.status_code, 403)
 
         ok = self.client.get("/model/info", headers={"X-Internal-Key": "test-internal-key"})
         self.assertEqual(ok.status_code, 200)
-        self.assertEqual(ok.json()["model_version"], "model_2026-W48")
+        info = ok.json()
+        self.assertEqual(info["model_version"], "model_2026-W48")
+        self.assertTrue(info["synthetic_only"])
+        self.assertIn("provisional", info)
+        self.assertIn("stale_pipeline_warning", info)
+        self.assertIn("last_daily_run_at", info)
+        self.assertIn("zone_dow_slot_mean", info["metrics_summary"])
 
-    def test_predict_missing_lags_reports_fallback_features(self) -> None:
+    def test_legacy_v2_routes_removed(self) -> None:
+        r1 = self.client.post("/predict", json={})
+        r2 = self.client.post("/rollout", json={})
+        self.assertEqual(r1.status_code, 404)
+        self.assertEqual(r2.status_code, 404)
+
+    def test_forecast_day_missing_inputs_reports_fallback_features(self) -> None:
         res = self.client.post(
-            "/predict",
+            "/forecast/day",
             headers={"X-Internal-Key": "test-internal-key"},
             json={
-                "geohash": "qp02zt",
-                "as_of_ts": "2026-12-01T09:00:00+05:30",
-                "horizon_slots": 1,
-                "lags_15m": [0.5],
-                "temperature": 25.0,
-                "weather": "Sunny",
+                "target_date": "2026-12-01",
+                "zones": [
+                    {
+                        "geohash": "qp02zt",
+                        "day_d_values": [],
+                        "day_d_minus_6_values": [],
+                    },
+                    {
+                        "zone_id": 2,
+                        "day_d_values": [0.35] * 96,
+                        "day_d_minus_6_values": [0.32] * 96,
+                        "weather": "Rain",
+                        "temperature": 23.0,
+                    },
+                ],
             },
         )
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertEqual(data["model_source"], "trained")
-        self.assertGreaterEqual(data["predicted_demand"], 0.02)
-        self.assertLessEqual(data["predicted_demand"], 1.0)
-        self.assertLessEqual(data["p10"], data["p90"])
-        self.assertIn("lag_24h", data["fallback_features_used"])
-        self.assertIn("lag_7d", data["fallback_features_used"])
-
-    def test_batch_and_rollout(self) -> None:
-        batch = self.client.post(
-            "/predict/batch",
-            headers={"X-Internal-Key": "test-internal-key"},
-            json={
-                "items": [
-                    {
-                        "zone_id": 1,
-                        "as_of_ts": "2026-12-01T09:00:00+05:30",
-                        "horizon_slots": 1,
-                        "lags_15m": [0.5, 0.48, 0.45, 0.42],
-                        "lag_24h": 0.49,
-                        "lag_7d": 0.51,
-                    },
-                    {
-                        "zone_id": 2,
-                        "as_of_ts": "2026-12-01T09:00:00+05:30",
-                        "horizon_slots": 1,
-                        "lags_15m": [0.4, 0.38, 0.36, 0.35],
-                        "lag_24h": 0.41,
-                        "lag_7d": 0.42,
-                    },
-                ]
-            },
-        )
-        self.assertEqual(batch.status_code, 200)
-        self.assertEqual(batch.json()["count"], 2)
-
-        roll = self.client.post(
-            "/rollout",
-            headers={"X-Internal-Key": "test-internal-key"},
-            json={
-                "as_of_ts": "2026-12-01T09:00:00+05:30",
-                "horizon_slots": 12,
-                "zones": [{"zone_id": 1, "lags_15m": [0.5, 0.48, 0.45, 0.42]}],
-            },
-        )
-        self.assertEqual(roll.status_code, 200)
-        pts = roll.json()["results"][0]["points"]
-        self.assertEqual(len(pts), 12)
-        for pt in pts:
-            self.assertGreaterEqual(pt["predicted_demand"], 0.02)
-            self.assertLessEqual(pt["predicted_demand"], 1.0)
+        self.assertEqual(data["target_date"], "2026-12-01")
+        self.assertEqual(len(data["results"]), 2)
+        self.assertEqual(len(data["results"][0]["points"]), 96)
+        self.assertIn("lag_24h", data["results"][0]["fallback_features_used"])
+        self.assertIn("lag_7d", data["results"][0]["fallback_features_used"])
+        self.assertIn("climatology_weather", data["results"][0]["fallback_features_used"])
+        self.assertEqual(data["results"][1]["fallback_features_used"], [])
+        for pt in data["results"][0]["points"]:
+            self.assertGreaterEqual(pt["predicted"], 0.02)
+            self.assertLessEqual(pt["predicted"], 1.0)
+            self.assertLessEqual(pt["p10"], pt["p90"])
 
     def test_admin_reload(self) -> None:
         res = self.client.post(
@@ -123,6 +144,7 @@ class TestPhase3FastAPIService(unittest.TestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["status"], "reloaded")
+        self.assertEqual(res.json()["model_version"], "model_2026-W48")
 
 
 if __name__ == "__main__":
