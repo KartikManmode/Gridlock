@@ -84,6 +84,7 @@ async function main() {
   console.log(' PROJECT GRIDLOCK: DATABASE INTEGRATION VERIFICATION (NODE.JS)');
   console.log('============================================================\n');
 
+  let exitCode = 0;
   try {
     const pgOk = await verifyPostgres();
     const mgOk = await verifyMongo();
@@ -93,11 +94,15 @@ async function main() {
       console.log(' ALL CHECKS PASSED: Polyglot Database is fully operational!');
     } else {
       console.log(' ⚠️ Some database checks failed.');
+      exitCode = 1;
     }
     console.log('============================================================\n');
+  } catch (err) {
+    exitCode = 1;
+    throw err;
   } finally {
     if (db.pool) await db.pool.end();
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 

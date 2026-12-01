@@ -26,7 +26,6 @@ from jobs.weekly_index import parse_iso_week_bounds, refresh_weekly_index
 from registry.storage import ModelRegistryStorage, build_storage_from_env
 from training.data import (
     add_day_ahead_features,
-    compute_same_weekday_4w_mean_baseline,
     get_closed_weeks,
     load_weeks_dataframe,
 )
@@ -99,16 +98,15 @@ def evaluate_bundle_on_week(
         weekly_dir, zones_csv, week_labels=context_weeks + [eval_week], closed_only=False
     )
     eval_raw = full_df[full_df["week"] == eval_week].copy()
-    prior_raw = full_df[full_df["week"] != eval_week].copy()
 
     climatology_store: ClimatologyStore = bundle.get("climatology_store") or ClimatologyStore()
     feat_df = add_day_ahead_features(
         eval_raw,
-        prior_raw,
+        full_df,
         bundle["slot_profile_store"],
         climatology_store,
         use_dow_features=bool(bundle.get("use_dow_features", True)),
-        use_climatology_for_weather=use_climatology_for_weather,
+        use_climatology_weather=use_climatology_for_weather,
     )
     y_true = feat_df["demand"].to_numpy(dtype=np.float64)
     exp_preds = {n: bundle["experts"][n].predict(feat_df) for n in bundle["active_experts"]}
@@ -131,7 +129,7 @@ def evaluate_bundle_on_week(
         "same_slot_last_week": np.clip(feat_df["lag_7d"].to_numpy(dtype=np.float64), MIN_DEMAND, MAX_DEMAND),
         "zone_dow_slot_mean": np.clip(feat_df["slot_profile"].to_numpy(dtype=np.float64), MIN_DEMAND, MAX_DEMAND),
         "same_weekday_4w_mean": np.clip(
-            compute_same_weekday_4w_mean_baseline(feat_df, prior_raw, bundle["slot_profile_store"]),
+            feat_df["same_weekday_4w_mean"].to_numpy(dtype=np.float64),
             MIN_DEMAND,
             MAX_DEMAND,
         ),
