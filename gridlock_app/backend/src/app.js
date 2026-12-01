@@ -49,7 +49,8 @@ app.get('/', (req, res) => {
       P3: '3.0 Predictive Congestion Forecasting',
       P4: '4.0 Incident & Enforcement Dispatch',
       P5: '5.0 Analytics & Dashboard Aggregation',
-      ML_Engine: 'SOTA 93.087% Ensemble (Signal, Spatial, Shock, Oracle + Pluviometer)',
+      ML_Engine: 'Python 4-Expert ML Service (with explicit fallback heuristic)',
+      Model_Info: '/api/model/info',
       Data_Stores: [
         'D1: Neon PostgreSQL (users)',
         'D2: Neon PostgreSQL (zones/sensor records)',

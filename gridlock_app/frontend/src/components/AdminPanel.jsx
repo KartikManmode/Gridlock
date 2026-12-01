@@ -295,9 +295,14 @@ export const AdminPanel = ({ isOpen, onClose, zones, onZoneCreated }) => {
               </div>
 
               <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                <div className="font-bold text-slate-200">Ensemble Meta-Weights</div>
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-slate-200">Learned Ensemble Weights</div>
+                  <div className="text-[10px] font-mono text-slate-400">
+                    {health?.model_version || 'unavailable'} ({health?.model_source || 'unknown'})
+                  </div>
+                </div>
                 <div className="grid grid-cols-4 gap-2 font-mono text-center">
-                  {Object.entries(health?.ml_weights || { signal: 0.35, spatial: 0.25, shock: 0.2, oracle: 0.2 }).map(
+                  {Object.entries(health?.ml_weights || {}).map(
                     ([k, v]) => (
                       <div key={k} className="p-2 rounded-lg bg-slate-900 border border-slate-800">
                         <div className="text-[10px] uppercase text-slate-400">{k}</div>

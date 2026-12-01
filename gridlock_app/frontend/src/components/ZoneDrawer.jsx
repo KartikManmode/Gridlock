@@ -1,34 +1,43 @@
 import { useEffect, useState } from 'react';
-import { X, TrendingUp, ShieldCheck, CloudRain, AlertCircle, ArrowUpRight } from 'lucide-react';
+import { X, TrendingUp, ShieldCheck, AlertTriangle, AlertCircle, ArrowUpRight, Info } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import { fetchForecast, fetchZoneSeries } from '../services/api';
+import { fetchForecast, fetchModelInfo, fetchZoneSeries } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
 export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportIncidentForZone }) => {
   const isStaff = currentRole === 'operator' || currentRole === 'admin';
   const [forecast, setForecast] = useState(null);
+  const [modelInfo, setModelInfo] = useState(null);
   const [chartData, setChartData] = useState([]);
-  const [isLoadingSeries, setIsLoadingSeries] = useState(false);
+  const [seriesMeta, setSeriesMeta] = useState(null);
 
   useEffect(() => {
     if (!zone) return;
 
-    // 1. Fetch live SOTA forecast with genuine expert breakdown
-    fetchForecast(zone.id, 15).then(res => setForecast(res));
-
-    // 2. Fetch 100% genuine 24h observed vs predicted curve from ML Engine & Database
-    setIsLoadingSeries(true);
-    fetchZoneSeries(zone.id).then(points => {
-      if (points && points.length > 0) {
-        setChartData(points);
+    fetchForecast(zone.id, 1).then((res) => setForecast(res));
+    fetchModelInfo().then((info) => setModelInfo(info));
+    fetchZoneSeries(zone.id).then((res) => {
+      if (res && Array.isArray(res.points)) {
+        setChartData(res.points);
+        setSeriesMeta({ model_source: res.model_source, model_version: res.model_version });
       }
-      setIsLoadingSeries(false);
     });
   }, [zone]);
 
   if (!zone) return null;
 
   const colors = getCongestionColor(zone.current_congestion_level);
+  const effectiveSource = forecast?.model_source || seriesMeta?.model_source || modelInfo?.model_source;
+  const isFallback = effectiveSource && effectiveSource !== 'trained';
+  const blendMetrics = modelInfo?.metrics_summary?.blend;
+  const labels = modelInfo?.labels || [];
+
+  const expertEntries = [
+    { key: 'signal', label: 'Signal (Neural+GBDT)', color: 'bg-sky-500' },
+    { key: 'spatial', label: 'Spatial (Fourier+GBDT)', color: 'bg-indigo-500' },
+    { key: 'shock', label: 'Shock (Huber+Jitter)', color: 'bg-rose-500' },
+    { key: 'oracle', label: 'Oracle (Lag-7d/Profile)', color: 'bg-emerald-500' },
+  ];
 
   return (
     <div className="absolute top-16 right-0 w-96 h-[calc(100%-4rem)] bg-slate-900/95 border-l border-slate-800 shadow-2xl backdrop-blur-xl z-20 flex flex-col p-5 overflow-y-auto">
@@ -38,11 +47,17 @@ export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportInc
           <div className="flex items-center space-x-2">
             <h2 className="text-base font-bold text-white tracking-tight">{zone.junction_name}</h2>
           </div>
-          <div className="flex items-center space-x-2 mt-1">
+          <div className="flex items-center flex-wrap gap-1.5 mt-1">
             <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-800 text-sky-400 font-semibold">
               {zone.geohash}
             </span>
             <span className="text-xs text-slate-400">{zone.zone_tier || 'Core City'}</span>
+            {isFallback && (
+              <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-semibold">
+                <AlertTriangle className="w-3 h-3" />
+                <span>Fallback model</span>
+              </span>
+            )}
           </div>
         </div>
         <button
@@ -65,11 +80,16 @@ export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportInc
         </div>
 
         <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-          <div className="text-[11px] font-medium text-slate-400">Model Confidence</div>
+          <div className="text-[11px] font-medium text-slate-400">Interval Confidence</div>
           <div className="flex items-center space-x-1 mt-1 font-mono font-bold text-sky-400 text-sm">
             <ShieldCheck className="w-4 h-4 text-sky-400" />
-            <span>{forecast ? (forecast.model_confidence * 100).toFixed(1) : '93.1'}%</span>
+            <span>{forecast ? `${(forecast.model_confidence * 100).toFixed(1)}%` : '--'}</span>
           </div>
+          {forecast?.p10 !== null && forecast?.p10 !== undefined && (
+            <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+              P10–P90: {(forecast.p10 * 100).toFixed(0)}–{(forecast.p90 * 100).toFixed(0)}%
+            </div>
+          )}
         </div>
       </div>
 
@@ -78,16 +98,16 @@ export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportInc
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center space-x-1.5">
             <TrendingUp className="w-4 h-4 text-sky-400" />
-            <span className="text-xs font-semibold text-slate-200">Predicted vs. Observed</span>
+            <span className="text-xs font-semibold text-slate-200">24h Rollout vs. Observed</span>
           </div>
           <div className="flex items-center space-x-3 text-[10px]">
             <span className="flex items-center space-x-1 text-sky-400">
               <span className="w-2 h-2 rounded-full bg-sky-400" />
-              <span>v47 Forecast</span>
+              <span>{isFallback ? 'Fallback' : 'Forecast'}</span>
             </span>
             <span className="flex items-center space-x-1 text-emerald-400">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span>Day 48 Lag</span>
+              <span>Prior Obs</span>
             </span>
           </div>
         </div>
@@ -118,66 +138,58 @@ export const ZoneDrawer = ({ zone, currentRole = 'citizen', onClose, onReportInc
         </div>
       </div>
 
-      {/* SOTA v47 4-Expert Breakdown (Staff Only) vs Commuter Advisory (Citizen) */}
+      {/* Staff Model Telemetry & Expert Breakdown */}
       {isStaff ? (
         <>
           <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/90 my-2 text-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-200 text-[11px] uppercase tracking-wider">SOTA v47 AI Brain</span>
-              <span className="text-[10px] font-mono text-sky-400">93.087% R² Ensemble</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-200 text-[11px] uppercase tracking-wider">
+                {forecast?.model_version || modelInfo?.model_version || 'Forecast Engine'}
+              </span>
+              <span className="text-[10px] font-mono text-sky-400">
+                {blendMetrics
+                  ? `RMSE ${blendMetrics.rmse.toFixed(4)} (${labels.join(', ') || 'eval'})`
+                  : isFallback
+                  ? 'Fallback Heuristic'
+                  : 'Measured'}
+              </span>
             </div>
-            {[
-              {
-                label: 'Signal (Diurnal)',
-                weight: 35,
-                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.signal_expert * 100) : 35,
-                color: 'bg-sky-500',
-              },
-              {
-                label: 'Spatial (Geo-Fourier)',
-                weight: 25,
-                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.spatial_expert * 100) : 25,
-                color: 'bg-indigo-500',
-              },
-              {
-                label: 'Shock (Anomaly)',
-                weight: 20,
-                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.shock_expert * 100) : 20,
-                color: 'bg-rose-500',
-              },
-              {
-                label: 'Oracle (Day 48 Lag)',
-                weight: 20,
-                score: forecast?.expert_breakdown ? Math.round(forecast.expert_breakdown.oracle_expert * 100) : 20,
-                color: 'bg-emerald-500',
-              },
-            ].map((exp) => (
-              <div key={exp.label} className="space-y-1">
-                <div className="flex justify-between text-[10px] text-slate-400">
-                  <span>{exp.label} <span className="text-slate-500">({exp.weight}%)</span></span>
-                  <span className="font-mono text-slate-200">{exp.score}%</span>
+            {expertEntries.map((exp) => {
+              const weight = modelInfo?.blend_weights?.[exp.key];
+              const rawVal =
+                forecast?.expert_breakdown?.[exp.key] ??
+                forecast?.expert_breakdown?.[`${exp.key}_expert`];
+              if (rawVal === undefined && weight === undefined) return null;
+              const score = rawVal !== undefined ? Math.round(rawVal * 100) : 0;
+              return (
+                <div key={exp.key} className="space-y-1">
+                  <div className="flex justify-between text-[10px] text-slate-400">
+                    <span>
+                      {exp.label}{' '}
+                      {weight !== undefined && (
+                        <span className="text-slate-500">({Math.round(weight * 100)}%)</span>
+                      )}
+                    </span>
+                    <span className="font-mono text-slate-200">{score}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${exp.color}`} style={{ width: `${score}%` }} />
+                  </div>
                 </div>
-                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                  <div className={`h-full rounded-full ${exp.color}`} style={{ width: `${exp.score}%` }} />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
-          {/* Physics / Pluviometer Context */}
-          <div className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/60 my-2 text-xs space-y-1.5">
-            <div className="flex items-center space-x-1.5 text-sky-400 font-semibold">
-              <CloudRain className="w-4 h-4" />
-              <span>Pluviometer Engine: Active</span>
+          {labels.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-slate-800/40 border border-slate-700/60 my-1 text-[11px] text-slate-300 flex items-start space-x-2">
+              <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <span>
+                Dataset labels: <span className="font-mono text-sky-300">{labels.join(', ')}</span>.
+                {modelInfo?.drift_status?.drift_detected ? ' Drift flag active.' : ''}
+              </span>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              {zone.zone_tier === 'Core City'
-                ? 'Rain Paradox Rule: Core City safety spacing active (-1.4% dampening applied to artery volume).'
-                : 'Rain Paradox Rule: Outer commuter mode-shift surge active (+5.0% boost applied).'}
-            </p>
-          </div>
+          )}
 
-          {/* Operational Recommendation */}
           {forecast && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 my-2 text-xs space-y-1">
               <div className="flex items-center space-x-1.5 text-rose-400 font-semibold">

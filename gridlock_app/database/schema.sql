@@ -43,9 +43,12 @@ CREATE TABLE IF NOT EXISTS prediction_logs (
     zone_id INTEGER NOT NULL REFERENCES zones(id) ON DELETE CASCADE,
     requested_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     target_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
+    horizon_slots INTEGER DEFAULT 1,
     predicted_volume DECIMAL(8, 4) NOT NULL CHECK (predicted_volume >= 0.0),
     congestion_index DECIMAL(5, 2) NOT NULL CHECK (congestion_index >= 0.0 AND congestion_index <= 100.0),
     model_confidence DECIMAL(5, 4) NOT NULL CHECK (model_confidence >= 0.0 AND model_confidence <= 1.0),
+    model_source VARCHAR(32) NOT NULL DEFAULT 'trained',
+    model_version VARCHAR(64) DEFAULT 'unknown',
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 

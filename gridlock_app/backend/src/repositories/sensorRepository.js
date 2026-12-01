@@ -41,7 +41,6 @@ export class SensorRepository {
   static async upsertBatchReadings(records) {
     if (!records || records.length === 0) return [];
 
-    // Deduplicate within the batch keeping the last occurrence per (zoneId, recordedAt)
     const dedupedMap = new Map();
     for (const r of records) {
       dedupedMap.set(`${r.zoneId}:${r.recordedAt}`, r);
@@ -102,6 +101,51 @@ export class SensorRepository {
        WHERE zone_id = $1
        ORDER BY recorded_at DESC LIMIT $2`,
       [zoneId, limit]
+    );
+  }
+
+  /**
+   * Fetch up to `limit` sensor readings at or before `asOfIso` for timestamp-aligned lags.
+   */
+  static async findRecentBefore(zoneId, asOfIso, limit = 4) {
+    return await db.fetchAll(
+      `SELECT vehicle_count, average_speed, weather_condition, temperature, recorded_at
+       FROM traffic_sensor_records
+       WHERE zone_id = $1 AND recorded_at <= $2::timestamptz
+       ORDER BY recorded_at DESC
+       LIMIT $3`,
+      [zoneId, asOfIso, limit]
+    );
+  }
+
+  /**
+   * Find the reading closest to `targetIso` within ±7 minutes (one 15-min slot tolerance).
+   */
+  static async findClosestAtTimestamp(zoneId, targetIso) {
+    return await db.fetchOne(
+      `SELECT vehicle_count, average_speed, weather_condition, temperature, recorded_at
+       FROM traffic_sensor_records
+       WHERE zone_id = $1
+         AND recorded_at >= ($2::timestamptz - INTERVAL '7 minutes')
+         AND recorded_at <= ($2::timestamptz + INTERVAL '7 minutes')
+       ORDER BY ABS(EXTRACT(EPOCH FROM (recorded_at - $2::timestamptz))) ASC
+       LIMIT 1`,
+      [zoneId, targetIso]
+    );
+  }
+
+  /**
+   * Fetch all readings for a zone within [startIso, endIso] ordered ascending.
+   */
+  static async findWindowByZone(zoneId, startIso, endIso) {
+    return await db.fetchAll(
+      `SELECT vehicle_count, average_speed, weather_condition, temperature, recorded_at
+       FROM traffic_sensor_records
+       WHERE zone_id = $1
+         AND recorded_at >= $2::timestamptz
+         AND recorded_at <= $3::timestamptz
+       ORDER BY recorded_at ASC`,
+      [zoneId, startIso, endIso]
     );
   }
 }

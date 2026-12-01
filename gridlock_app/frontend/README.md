@@ -14,14 +14,14 @@ A production React 18 + Vite web application built with pure JavaScript (JSX), H
      - 🟠 **Orange (High, 55%–75%):** Heavy congestion.
      - 🔴 **Red / Crimson (Severe, >75%):** Gridlock chokepoint.
 2. **15-Minute Playback Slider:**
-   - 96 intervals across Day 49 (from 00:00 to 23:45 in 15-minute increments).
+   - 96 intervals across 24 hours (from 00:00 to 23:45 IST in 15-minute increments).
    - Play, Pause, and Step controls with speed multipliers (1x, 2x, 4x).
    - Dynamically scrubs through diurnal traffic cycles (Morning Rush 09:00 AM & Evening Gridlock 18:00 PM).
 3. **Zone Detail Drawer:**
    - Slides over when clicking any junction.
-   - SOTA 93.087% Model Confidence gauge.
-   - **Predicted vs. Observed Demand Chart:** Recharts area curve showing Day 48 baseline lag vs. SOTA v47 predictions over 24 hours.
-   - Pluviometer Engine context (Core City dampening vs. Outer commuter mode-shift).
+   - Prediction interval confidence gauge (P10–P90 residual width) and explicit "Fallback model" badge when the ML service is offline.
+   - **24h Rollout vs. Observed Chart:** Recharts area curve showing prior observed demand vs. multi-horizon ML rollout predictions.
+   - Measured model telemetry from `/api/model/info` (including `synthetic-only` / `provisional` labels).
 4. **Operator Triage Board:**
    - Active violation chokepoints ranked by risk severity.
    - One-Click Officer Dispatch modal (assign officer badge `KA-TP-XXXX`).

@@ -34,4 +34,6 @@ export const config = {
   SALT: process.env.SALT || 'gridlock_salt_secure_2026',
   SENSOR_API_KEY: process.env.SENSOR_API_KEY || '',
   SIMULATION_MODE: process.env.SIMULATION_MODE === 'true',
+  ML_SERVICE_URL: (process.env.ML_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, ''),
+  ML_INTERNAL_KEY: process.env.ML_INTERNAL_KEY || '',
 };

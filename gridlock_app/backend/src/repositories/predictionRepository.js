@@ -7,16 +7,29 @@ export class PredictionRepository {
     zoneId,
     requestedBy,
     targetTimestamp,
+    horizonSlots = 1,
     predictedVolume,
     congestionIndex,
     confidence,
+    modelSource = 'trained',
+    modelVersion = 'unknown',
   }) {
     return await db.fetchOne(
       `INSERT INTO prediction_logs 
-       (zone_id, requested_by, target_timestamp, predicted_volume, congestion_index, model_confidence)
-       VALUES ($1, $2, $3, $4, $5, $6)
+       (zone_id, requested_by, target_timestamp, horizon_slots, predicted_volume, congestion_index, model_confidence, model_source, model_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id`,
-      [zoneId, requestedBy, targetTimestamp, predictedVolume, congestionIndex, confidence]
+      [
+        zoneId,
+        requestedBy,
+        targetTimestamp,
+        horizonSlots,
+        predictedVolume,
+        congestionIndex,
+        confidence,
+        modelSource,
+        modelVersion,
+      ]
     );
   }
 
