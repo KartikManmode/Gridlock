@@ -22,8 +22,13 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.pkl
 *.db
 *.sqlite3
+gridlock_app/ml_service/artifacts/
+gridlock_app/data/quarantine/
+catboost_info/
+**/catboost_info/
 
 # Node / Frontend
 node_modules
