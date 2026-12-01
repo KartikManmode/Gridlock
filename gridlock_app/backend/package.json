@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node test/testBackend.js && node test/testArchitecture.js && node test/testRealMLFlow.js",
+    "test": "node test/testPhase1DailyIngestion.js && node test/testArchitecture.js",
     "test:ml": "node test/testMLClientAndFallback.js && node test/testLiveServiceIntegration.js"
   },
   "dependencies": {

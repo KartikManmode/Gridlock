@@ -63,7 +63,6 @@ services:
       SENSOR_API_KEY: local-dev-sensor-key
       ML_SERVICE_URL: http://ml_service:8001
       ML_INTERNAL_KEY: local-dev-ml-key
-      SIMULATION_MODE: "false"
     ports:
       - "8000:8000"
     depends_on:

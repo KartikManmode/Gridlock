@@ -27,6 +27,7 @@ __pycache__/
 *.sqlite3
 gridlock_app/ml_service/artifacts/
 gridlock_app/data/quarantine/
+gridlock_app/data/.release_state.json
 catboost_info/
 **/catboost_info/
 
