@@ -64,7 +64,7 @@ export const Header = ({
               {currentRole === 'citizen' ? 'Day-Ahead Map' : 'Control Room'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 hidden xl:block">
+          <p className="text-[11px] text-slate-400 hidden 2xl:block">
             Bangalore Day-Ahead (D+1) Traffic Congestion Forecaster
           </p>
         </div>
