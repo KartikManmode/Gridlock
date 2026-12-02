@@ -107,16 +107,20 @@ export const MapLibreHeatmap = ({
 
     return {
       type: 'FeatureCollection',
-      features: currentZones.map(zone => {
-        const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
-        const colors = getCongestionColor(level);
-        return {
-          type: 'Feature',
-          id: zone.id,
-          geometry: {
-            type: 'Point',
-            coordinates: [zone.longitude, zone.latitude],
-          },
+      features: currentZones
+        .filter(zone => Number.isFinite(Number(zone.longitude)) && Number.isFinite(Number(zone.latitude)))
+        .map(zone => {
+          const lon = Number(zone.longitude);
+          const lat = Number(zone.latitude);
+          const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
+          const colors = getCongestionColor(level);
+          return {
+            type: 'Feature',
+            id: zone.id,
+            geometry: {
+              type: 'Point',
+              coordinates: [lon, lat],
+            },
           properties: {
             id: zone.id,
             geohash: zone.geohash,
@@ -150,13 +154,16 @@ export const MapLibreHeatmap = ({
     ];
 
     currentZones.forEach(zone => {
+      const lon = Number(zone.longitude);
+      const lat = Number(zone.latitude);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
       const { volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
       spreadOffsets.forEach(([dLon, dLat, factor]) => {
         features.push({
           type: 'Feature',
           geometry: {
             type: 'Point',
-            coordinates: [zone.longitude + dLon, zone.latitude + dLat],
+            coordinates: [lon + dLon, lat + dLat],
           },
           properties: {
             weight: parseFloat((volume * factor).toFixed(3)),
@@ -315,15 +322,19 @@ export const MapLibreHeatmap = ({
     const currentZones = zonesRef.current;
     const currentSlot = slotIndexRef.current;
 
-    const columnData = currentZones.map((zone) => {
-      const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
-      return {
-        ...zone,
-        congestion_level: level,
-        volume,
-        color: getCongestionRGB(level),
-      };
-    });
+    const columnData = currentZones
+      .filter(zone => Number.isFinite(Number(zone.longitude)) && Number.isFinite(Number(zone.latitude)))
+      .map((zone) => {
+        const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
+        return {
+          ...zone,
+          longitude: Number(zone.longitude),
+          latitude: Number(zone.latitude),
+          congestion_level: level,
+          volume,
+          color: getCongestionRGB(level),
+        };
+      });
 
     const columnLayer = new ColumnLayer({
       id: 'gridlock-3d-columns',
@@ -730,7 +741,7 @@ export const MapLibreHeatmap = ({
       heatmapSource.setData(buildHeatmapGeoJSON());
     }
     tripsDataRef.current = buildTrafficTrips();
-  }, [slotIndex, zones, forecastByZoneSlot]);
+  }, [slotIndex, zones, forecastByZoneSlot, isMapReady]);
 
   // Sync clean junction markers for all Bangalore junctions
   useEffect(() => {
