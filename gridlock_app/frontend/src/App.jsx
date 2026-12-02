@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Clock } from 'lucide-react';
 import { Header } from './components/Header';
 import { MapLibreHeatmap } from './components/MapLibreHeatmap';
@@ -46,6 +46,8 @@ export function App() {
   const [selectedDate, setSelectedDate] = useState(() => getTomorrowIstDate());
   const [evalDate, setEvalDate] = useState(() => getYesterdayIstDate());
   const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM IST
+  const hasAutoAlignedDateRef = useRef(false);
+  const hasAutoAlignedEvalRef = useRef(false);
 
   const [zones, setZones] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -91,6 +93,17 @@ export function App() {
   const loadForecastForDate = async (dateStr) => {
     try {
       const res = await fetchDayForecast(dateStr);
+      if (
+        !hasAutoAlignedDateRef.current &&
+        (!res?.forecasts || res.forecasts.length === 0) &&
+        res?.latest_forecast_date &&
+        res.latest_forecast_date !== dateStr
+      ) {
+        hasAutoAlignedDateRef.current = true;
+        setSelectedDate(res.latest_forecast_date);
+        return;
+      }
+      hasAutoAlignedDateRef.current = true;
       setDayForecast(res);
     } catch (err) {
       showError(`Unable to load stored forecast for ${dateStr}: ${err.message}`);
@@ -101,6 +114,17 @@ export function App() {
   const loadEvaluationForDate = async (dateStr) => {
     try {
       const res = await fetchDayEvaluation(dateStr);
+      if (
+        !hasAutoAlignedEvalRef.current &&
+        (!res?.per_zone || res.per_zone.length === 0) &&
+        res?.latest_actuals_date &&
+        res.latest_actuals_date !== dateStr
+      ) {
+        hasAutoAlignedEvalRef.current = true;
+        setEvalDate(res.latest_actuals_date);
+        return;
+      }
+      hasAutoAlignedEvalRef.current = true;
       setDayEvaluation(res);
     } catch {
       setDayEvaluation(null);
@@ -146,6 +170,17 @@ export function App() {
     if (!selectedZone || !dayForecast?.forecasts) return [];
     return dayForecast.forecasts.filter((r) => Number(r.zone_id) === Number(selectedZone.id));
   }, [selectedZone, dayForecast]);
+
+  const effectiveKpis = useMemo(() => {
+    if (!dayForecast?.forecasts?.length) return kpis;
+    const slotRows = dayForecast.forecasts.filter((r) => Number(r.slot) === Number(slotIndex));
+    if (!slotRows.length) return kpis;
+    const avg = slotRows.reduce((sum, r) => sum + Number(r.predicted || 0), 0) / slotRows.length;
+    return {
+      ...kpis,
+      city_wide_congestion_index: Number((avg * 100).toFixed(1)),
+    };
+  }, [kpis, dayForecast, slotIndex]);
 
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
@@ -229,7 +264,7 @@ export function App() {
         onDateChange={setSelectedDate}
         isMatrixOpen={isMatrixOpen}
         onToggleMatrix={() => setIsMatrixOpen((prev) => !prev)}
-        kpis={kpis}
+        kpis={effectiveKpis}
         onOpenReportModal={() => {
           setPreselectedZoneForReport(selectedZone || zones[0]);
           setIsReportModalOpen(true);

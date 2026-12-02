@@ -59,9 +59,10 @@ export class ForecastingService {
    */
   static async getStoredDayForecast({ date = null, zone = null } = {}) {
     const targetDate = date ? assertIsoDateStr(date) : defaultTomorrowIst();
-    const [rawRows, latestActualsDate] = await Promise.all([
+    const [rawRows, latestActualsDate, latestForecastMeta] = await Promise.all([
       PredictionRepository.findStoredDayForecasts(targetDate, zone),
       PredictionRepository.getLatestActualsDateIst(),
+      PredictionRepository.getLatestOfficialForecastMeta(),
     ]);
 
     const rows = rawRows.map(normalizeForecastRow);
@@ -83,6 +84,7 @@ export class ForecastingService {
       input_quality: meta ? meta.input_quality : null,
       fallback_features_used: fallbackFeatures,
       latest_actuals_date: latestActualsDate,
+      latest_forecast_date: latestForecastMeta ? latestForecastMeta.target_date : null,
       forecasts: rows,
     };
   }
