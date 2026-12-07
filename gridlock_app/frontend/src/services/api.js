@@ -95,7 +95,7 @@ export const EMPTY_KPIS = {
 };
 
 export async function fetchDashboardData() {
-  const res = await fetch(`${API_BASE}/analytics/dashboard`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${API_BASE}/analytics/dashboard`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) {
     throw new Error(`Dashboard request failed (HTTP ${res.status})`);
   }
@@ -103,7 +103,7 @@ export async function fetchDashboardData() {
 }
 
 export async function fetchZones() {
-  const res = await fetch(`${API_BASE}/zones`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${API_BASE}/zones`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) {
     throw new Error(`Zones request failed (HTTP ${res.status})`);
   }
@@ -111,7 +111,7 @@ export async function fetchZones() {
 }
 
 export async function fetchIncidents() {
-  const res = await fetch(`${API_BASE}/incidents`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${API_BASE}/incidents`, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) {
     throw new Error(`Incidents request failed (HTTP ${res.status})`);
   }
@@ -163,7 +163,7 @@ export async function fetchDayForecast(date, zone = null) {
   if (date) qs.set('date', date);
   if (zone !== null && zone !== undefined && `${zone}`.trim() !== '') qs.set('zone', `${zone}`);
   const res = await fetch(`${API_BASE}/forecast/day?${qs.toString()}`, {
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -177,7 +177,7 @@ export async function fetchDayEvaluation(date, zone = null) {
   if (date) qs.set('date', date);
   if (zone !== null && zone !== undefined && `${zone}`.trim() !== '') qs.set('zone', `${zone}`);
   const res = await fetch(`${API_BASE}/forecast/day/evaluation?${qs.toString()}`, {
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -198,7 +198,7 @@ export async function fetchWhatIfForecast({ date, zone = null, weather = null, t
         ? { temperature: Number(temperature) }
         : {}),
     }),
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(45000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -212,7 +212,7 @@ export async function regenerateDayForecast({ date, zone = null }) {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify({ date, zone }),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(45000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -225,7 +225,7 @@ export async function fetchModelInfo() {
   try {
     const res = await fetch(`${API_BASE}/model/info`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(30000),
     });
     if (res.ok) {
       return await res.json();
@@ -329,7 +329,7 @@ export async function fetchSystemHealth() {
   try {
     const res = await fetch(`${API_BASE}/analytics/health`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(30000),
     });
     if (res.ok) return await res.json();
   } catch {
@@ -341,7 +341,7 @@ export async function fetchSystemHealth() {
 export async function fetchPipelineHealth() {
   try {
     const res = await fetch(`${API_BASE}/health/pipeline`, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(30000),
     });
     if (res.ok) return await res.json();
   } catch {

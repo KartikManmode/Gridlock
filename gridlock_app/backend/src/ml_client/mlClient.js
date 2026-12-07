@@ -1,6 +1,6 @@
 import { config } from '../config/env.js';
 
-const DEFAULT_TIMEOUT_MS = 10000;
+const DEFAULT_TIMEOUT_MS = 30000;
 const CIRCUIT_FAILURE_THRESHOLD = 3;
 const CIRCUIT_COOLDOWN_MS = 30000;
 const MODEL_INFO_CACHE_MS = 60000;
