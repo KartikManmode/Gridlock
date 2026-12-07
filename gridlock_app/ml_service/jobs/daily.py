@@ -12,8 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import urllib.error
-import urllib.request
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -24,6 +22,7 @@ import numpy as np
 from app.blend import horizon_bucket
 from app.features import IST, MAX_DEMAND, MIN_DEMAND
 from jobs.export_week import export_week, resolve_database_url
+from jobs.http_client import post_json
 from registry.storage import ModelRegistryStorage, build_storage_from_env
 
 DRIFT_MAE_MULTIPLIER = 1.5
@@ -224,27 +223,26 @@ def call_ml_forecast_day(
     internal_key: str,
     target_date: date,
     zone_inputs: list[dict[str, Any]],
-    timeout_s: int = 15,
+    timeout_s: int = 60,
 ) -> dict[str, Any]:
-    url = f"{ml_service_url.rstrip('/')}/forecast/day"
-    payload = json.dumps({
-        "target_date": target_date.isoformat(),
-        "zones": [
-            {
-                "zone_id": int(z["zone_id"]),
-                "geohash": z["geohash"],
-                "day_d_values": z["day_d_values"],
-                "day_d_minus_6_values": z["day_d_minus_6_values"],
-            }
-            for z in zone_inputs
-        ],
-    }).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if internal_key:
-        headers["X-Internal-Key"] = internal_key
-    req = urllib.request.Request(url, data=payload, method="POST", headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return post_json(
+        ml_service_url,
+        "/forecast/day",
+        internal_key=internal_key,
+        timeout_s=timeout_s,
+        body={
+            "target_date": target_date.isoformat(),
+            "zones": [
+                {
+                    "zone_id": int(z["zone_id"]),
+                    "geohash": z["geohash"],
+                    "day_d_values": z["day_d_values"],
+                    "day_d_minus_6_values": z["day_d_minus_6_values"],
+                }
+                for z in zone_inputs
+            ],
+        },
+    )
 
 
 def _ist_day_bounds_utc(day_d: date) -> tuple[datetime, datetime]:

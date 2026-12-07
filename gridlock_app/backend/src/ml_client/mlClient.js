@@ -1,9 +1,27 @@
 import { config } from '../config/env.js';
 
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_MS = 45000;
 const CIRCUIT_FAILURE_THRESHOLD = 3;
 const CIRCUIT_COOLDOWN_MS = 30000;
 const MODEL_INFO_CACHE_MS = 60000;
+
+/**
+ * Ensure baseUrl includes a protocol; Render private hostport omits scheme.
+ */
+export function normalizeBaseUrl(rawUrl) {
+  const cleaned = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  return `http://${cleaned}`;
+}
+
+function formatFetchError(err) {
+  const causeMsg = err?.cause?.code || err?.cause?.message;
+  if (causeMsg && !String(err.message || '').includes(String(causeMsg))) {
+    return `${err.message || 'ML service request failed'} (${causeMsg})`;
+  }
+  return err?.message || 'ML service request failed';
+}
 
 export class MLClient {
   constructor({
@@ -12,7 +30,7 @@ export class MLClient {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     fetchImpl = fetch,
   } = {}) {
-    this.baseUrl = (baseUrl || '').replace(/\/$/, '');
+    this.baseUrl = normalizeBaseUrl(baseUrl);
     this.internalKey = internalKey || '';
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
@@ -90,9 +108,14 @@ export class MLClient {
         }
         lastError = err;
       } catch (err) {
-        lastError = err;
+        const detailed = new Error(formatFetchError(err));
+        detailed.name = err?.name || 'Error';
+        lastError = detailed;
         if (err.message && err.message.startsWith('ML service HTTP 4')) {
           throw err;
+        }
+        if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+          break;
         }
       }
     }

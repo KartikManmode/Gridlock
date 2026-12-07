@@ -29,7 +29,7 @@ async function connectMongo() {
 
     try {
       client = new MongoClient(uriToUse, {
-        serverSelectionTimeoutMS: 3000,
+        serverSelectionTimeoutMS: 10000,
       });
       await client.connect();
     } catch (err) {
@@ -37,7 +37,7 @@ async function connectMongo() {
         // Fallback for macOS Node c-ares DNS SRV resolution
         uriToUse = getFallbackDirectUri(config.MONGODB_URI);
         client = new MongoClient(uriToUse, {
-          serverSelectionTimeoutMS: 4000,
+          serverSelectionTimeoutMS: 10000,
         });
         await client.connect();
       } else {
@@ -48,6 +48,10 @@ async function connectMongo() {
     database = client.db(DB_NAME);
     return database;
   } catch (err) {
+    console.error('[MongoDB] Connection failed:', err.message);
+    if (client) {
+      await client.close().catch(() => {});
+    }
     client = null;
     database = null;
     return null;
@@ -70,7 +74,13 @@ export const mongo = {
       if (!db) return false;
       const res = await db.command({ ping: 1 });
       return res.ok === 1;
-    } catch {
+    } catch (err) {
+      console.warn('[MongoDB] Ping failed, resetting client:', err.message);
+      if (client) {
+        await client.close().catch(() => {});
+      }
+      client = null;
+      database = null;
       return false;
     }
   },
