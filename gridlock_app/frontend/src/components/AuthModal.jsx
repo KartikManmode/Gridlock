@@ -18,7 +18,7 @@ export const AuthModal = ({ isOpen, onClose, currentUser, onAuthSuccess, onLogou
     setLoading(true);
     try {
       if (mode === 'register') {
-        await registerUser(name, email, password);
+        await registerUser({ name, email, password });
         const session = await loginUser(email, password);
         onAuthSuccess(session.user);
       } else {

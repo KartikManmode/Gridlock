@@ -8,7 +8,9 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node test/testPhase1DailyIngestion.js && node test/testArchitecture.js",
-    "test:ml": "node test/testMLClientAndFallback.js && node test/testLiveServiceIntegration.js"
+    "test:ml": "node test/testMLClientAndFallback.js && node test/testLiveServiceIntegration.js",
+    "seed:zones": "node src/scripts/seed_bangalore_zones.js",
+    "seed:history": "node src/scripts/seed_traffic_history.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

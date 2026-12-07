@@ -32,7 +32,7 @@ export const OperatorTriagePanel = ({
     >
       {/* Triage Container */}
       {isOpen && (
-        <div className="w-76 rounded-2xl bg-slate-950/75 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] backdrop-blur-xl flex flex-col max-h-[calc(100vh-14.5rem)] overflow-hidden">
+        <div className="w-72 rounded-2xl bg-slate-950/75 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] backdrop-blur-xl flex flex-col max-h-[calc(100vh-14.5rem)] overflow-hidden">
           {/* Panel Header */}
           <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
             <div className="flex items-center space-x-2">
@@ -40,7 +40,7 @@ export const OperatorTriagePanel = ({
               <h3 className="font-bold text-xs text-white uppercase tracking-wider">Operator Triage Board</h3>
             </div>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
-              {incidents.filter(i => i.status !== 'RESOLVED').length} Active
+              {incidents.filter(i => i.status === 'REPORTED' || i.status === 'DISPATCHED').length} Active
             </span>
           </div>
 

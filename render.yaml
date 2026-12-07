@@ -1,0 +1,107 @@
+# Root Render Blueprint (monorepo services live under ./gridlock_app).
+# Note: `property: hostport` uses Render private networking (Starter+ plans,
+# required for cron jobs as well). If deploying `gridlock-ml` and
+# `gridlock-backend` on Render Free web plans, set `ML_SERVICE_URL` manually on
+# `gridlock-backend` to `https://<your-gridlock-ml-service>.onrender.com`.
+services:
+  - type: web
+    name: gridlock-ml
+    runtime: docker
+    rootDir: gridlock_app
+    dockerfilePath: ./ml_service/Dockerfile
+    dockerContext: ./ml_service
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: ML_INTERNAL_KEY
+        generateValue: true
+
+  - type: web
+    name: gridlock-backend
+    runtime: node
+    rootDir: gridlock_app
+    buildCommand: cd backend && npm install
+    startCommand: cd backend && npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SALT
+        generateValue: true
+      - key: SENSOR_API_KEY
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: gridlock-ml
+          property: hostport
+      - key: ML_INTERNAL_KEY
+        fromService:
+          type: web
+          name: gridlock-ml
+          envVarKey: ML_INTERNAL_KEY
+
+  # Daily 00:30 IST (19:00 UTC) validation, evaluation, D+1 forecast, export, and drift check
+  - type: cron
+    name: gridlock-daily-job
+    runtime: docker
+    rootDir: gridlock_app
+    dockerfilePath: ./ml_service/Dockerfile
+    dockerContext: ./ml_service
+    schedule: "0 19 * * *"
+    dockerCommand: python -m jobs.daily
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: gridlock-ml
+          property: hostport
+      - key: ML_INTERNAL_KEY
+        fromService:
+          type: web
+          name: gridlock-ml
+          envVarKey: ML_INTERNAL_KEY
+
+  # Weekly Monday 00:45 IST (Sunday 19:15 UTC) champion/challenger retrain
+  - type: cron
+    name: gridlock-weekly-retrain
+    runtime: docker
+    rootDir: gridlock_app
+    dockerfilePath: ./ml_service/Dockerfile
+    dockerContext: ./ml_service
+    schedule: "15 19 * * 0"
+    dockerCommand: python -m jobs.weekly_retrain
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: gridlock-ml
+          property: hostport
+      - key: ML_INTERNAL_KEY
+        fromService:
+          type: web
+          name: gridlock-ml
+          envVarKey: ML_INTERNAL_KEY

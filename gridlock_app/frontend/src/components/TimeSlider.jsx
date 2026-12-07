@@ -33,11 +33,11 @@ export const TimeSlider = ({ slotIndex, onSlotChange }) => {
 
     const intervalMs = 600 / speed;
     const timer = setInterval(() => {
-      onSlotChange((slotIndex + 1) % 96);
+      onSlotChange((prev) => (prev + 1) % 96);
     }, intervalMs);
 
     return () => clearInterval(timer);
-  }, [isPlaying, slotIndex, speed, onSlotChange]);
+  }, [isPlaying, speed, onSlotChange]);
 
   return (
     <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-20 w-[88%] max-w-2xl px-5 py-3 rounded-2xl bg-slate-950/80 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.65)] backdrop-blur-xl">

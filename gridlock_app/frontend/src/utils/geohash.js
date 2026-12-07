@@ -66,16 +66,18 @@ export function decodeGeohash(geohash) {
  * @returns {number[][][]}
  */
 export function geohashToPolygonCoordinates(geohash, lat, lon) {
-  if (typeof lat === 'number' && typeof lon === 'number') {
+  const numLat = Number(lat);
+  const numLon = Number(lon);
+  if (lat !== null && lat !== undefined && lon !== null && lon !== undefined && Number.isFinite(numLat) && Number.isFinite(numLon)) {
     const dLat = 0.00275; // ~610m height (geohash-6 equivalent)
     const dLon = 0.0055;  // ~1.1km width
     return [
       [
-        [lon - dLon, lat - dLat],
-        [lon + dLon, lat - dLat],
-        [lon + dLon, lat + dLat],
-        [lon - dLon, lat + dLat],
-        [lon - dLon, lat - dLat],
+        [numLon - dLon, numLat - dLat],
+        [numLon + dLon, numLat - dLat],
+        [numLon + dLon, numLat + dLat],
+        [numLon - dLon, numLat + dLat],
+        [numLon - dLon, numLat - dLat],
       ],
     ];
   }

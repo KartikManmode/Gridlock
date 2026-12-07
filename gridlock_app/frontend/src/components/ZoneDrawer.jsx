@@ -25,7 +25,7 @@ import {
 } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
-const WEATHER_OPTIONS = ['', 'Sunny', 'Cloudy', 'Rain', 'Fog'];
+const WEATHER_OPTIONS = ['', 'Sunny', 'Rain', 'Fog'];
 
 export const ZoneDrawer = ({
   zone,
@@ -50,9 +50,12 @@ export const ZoneDrawer = ({
   const [whatIfLoading, setWhatIfLoading] = useState(false);
 
   useEffect(() => {
-    if (!zone) return;
     setWhatIfSlots(null);
     setWhatIfError('');
+  }, [zone?.id, selectedDate]);
+
+  useEffect(() => {
+    if (!zone) return;
     fetchDayEvaluation(evalDate, zone.id)
       .then((res) => {
         setZoneEvalSlots(res?.slots || []);
@@ -62,7 +65,7 @@ export const ZoneDrawer = ({
         setZoneEvalSlots([]);
         setZoneEvalMae(null);
       });
-  }, [zone, evalDate]);
+  }, [zone?.id, evalDate]);
 
   const slotEvalMap = useMemo(() => {
     const m = new Map();
@@ -115,6 +118,7 @@ export const ZoneDrawer = ({
   if (!zone) return null;
 
   const activeSlotRow = slotForecastMap.get(slotIndex) || null;
+  const activeWhatIfRow = whatIfMap.get(slotIndex) || null;
   const effectiveSource = activeSlotRow?.model_source || dayForecastMeta?.model_source || modelInfo?.model_source;
   const isFallback = effectiveSource === 'fallback_baseline';
   const isProvisional = Boolean(modelInfo?.provisional);
@@ -237,6 +241,18 @@ export const ZoneDrawer = ({
               {effectiveLevel}
             </span>
           </div>
+          {activeWhatIfRow && (
+            <div className="text-[10px] font-mono text-amber-300 mt-0.5">
+              What-If: {(activeWhatIfRow.predicted * 100).toFixed(1)}%
+              {predictedPct !== null && (
+                <>
+                  {' '}(
+                  {activeWhatIfRow.predicted * 100 - predictedPct >= 0 ? '+' : ''}
+                  {(activeWhatIfRow.predicted * 100 - predictedPct).toFixed(1)}%)
+                </>
+              )}
+            </div>
+          )}
           {dayForecastMeta?.target_date && (
             <div className="text-[10px] font-mono text-slate-500 mt-0.5">
               Target: {dayForecastMeta.target_date}

@@ -5,9 +5,9 @@
 export function errorHandler(err, req, res, next) {
   const statusCode = err.status || err.statusCode || 500;
 
-  // Log unhandled 5xx errors server-side
+  // Log unhandled 5xx errors server-side in a single concise line
   if (statusCode >= 500) {
-    console.error(`[Unhandled Error] ${req.method} ${req.url}:`, err);
+    console.error(`[5xx] ${req.method} ${req.url}: ${err.message || err}`);
   }
 
   res.status(statusCode).json({

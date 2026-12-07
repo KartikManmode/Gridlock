@@ -55,11 +55,14 @@ def seed_zones():
         sys.exit(1)
 
     print("Connecting to PostgreSQL...")
-    conn = psycopg2.connect(db_url, sslmode="require")
+    is_local = "localhost" in db_url or "127.0.0.1" in db_url
+    conn = psycopg2.connect(db_url, sslmode="disable" if is_local else "require")
     cur = conn.cursor()
 
-    print("Clearing previous records and seeding 20 canonical Bangalore major zones...")
+    print("Clearing previous records and seeding 21 canonical Bangalore major zones...")
     cur.execute("DELETE FROM incident_violations;")
+    cur.execute("DELETE FROM forecast_evaluation;")
+    cur.execute("DELETE FROM daily_forecasts;")
     cur.execute("DELETE FROM prediction_logs;")
     cur.execute("DELETE FROM traffic_sensor_records;")
     cur.execute("DELETE FROM zones;")
@@ -71,8 +74,9 @@ def seed_zones():
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
         """, (z_id, geohash, name, lat, lon, cap, level, tier))
 
+    cur.execute("SELECT setval(pg_get_serial_sequence('zones', 'id'), COALESCE((SELECT MAX(id) FROM zones), 1));")
     conn.commit()
-    print("✓ Successfully updated 20 Bangalore major zones in PostgreSQL!")
+    print("✓ Successfully updated 21 Bangalore major zones in PostgreSQL!")
 
     cur.execute("SELECT id, geohash, junction_name, latitude, longitude, capacity FROM zones ORDER BY id ASC;")
     rows = cur.fetchall()

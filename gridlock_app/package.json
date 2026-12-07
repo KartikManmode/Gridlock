@@ -7,7 +7,9 @@
     "start": "npm start --prefix backend",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
+    "dev:ml": "cd ml_service && ../../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001",
     "test:backend": "npm test --prefix backend",
+    "test:ml": "cd ml_service && ../../.venv/bin/python -m unittest discover -s tests -v",
     "build:frontend": "npm run build --prefix frontend",
     "db:verify": "node database/verify_database.js"
   },

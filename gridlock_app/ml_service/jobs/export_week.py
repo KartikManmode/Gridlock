@@ -23,8 +23,14 @@ from jobs.weekly_index import (
 def resolve_database_url() -> str:
     if os.environ.get("DATABASE_URL"):
         return os.environ["DATABASE_URL"]
-    repo_root = Path(__file__).resolve().parents[3]
-    for env_path in (repo_root / "gridlock_app/.env", repo_root / ".env"):
+    parents = Path(__file__).resolve().parents
+    candidates = []
+    if len(parents) > 3:
+        candidates.extend([parents[3] / "gridlock_app/.env", parents[3] / ".env"])
+    if len(parents) > 2:
+        candidates.append(parents[2] / ".env")
+    candidates.append(parents[1] / ".env")
+    for env_path in candidates:
         if env_path.exists():
             for line in env_path.read_text(encoding="utf-8").splitlines():
                 if line.startswith("DATABASE_URL="):
@@ -123,19 +129,23 @@ def export_week(
             )
             fetched = cur.fetchall()
             if not zones_csv.exists():
-                cur.execute(
-                    """
-                    SELECT id, geohash, junction_name, latitude, longitude, capacity, zone_tier
-                    FROM zones ORDER BY id ASC
-                    """
-                )
-                zrows = cur.fetchall()
+                bundled_zones = Path(__file__).resolve().parents[1] / "app" / "zones.csv"
                 zones_csv.parent.mkdir(parents=True, exist_ok=True)
-                with zones_csv.open("w", encoding="utf-8", newline="") as zf:
-                    zw = csv.writer(zf)
-                    zw.writerow(["zone_id", "geohash", "junction_name", "latitude", "longitude", "capacity", "zone_tier", "road_type", "lanes", "large_vehicles"])
-                    for zid, gh, jname, lat, lon, cap, tier in zrows:
-                        zw.writerow([zid, gh, jname, lat, lon, cap, tier or "Core City", "Arterial", 4, "Yes"])
+                if bundled_zones.exists():
+                    zones_csv.write_bytes(bundled_zones.read_bytes())
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, geohash, junction_name, latitude, longitude, capacity, zone_tier
+                        FROM zones ORDER BY id ASC
+                        """
+                    )
+                    zrows = cur.fetchall()
+                    with zones_csv.open("w", encoding="utf-8", newline="") as zf:
+                        zw = csv.writer(zf)
+                        zw.writerow(["zone_id", "geohash", "junction_name", "latitude", "longitude", "capacity", "zone_tier", "road_type", "lanes", "large_vehicles"])
+                        for zid, gh, jname, lat, lon, cap, tier in zrows:
+                            zw.writerow([zid, gh, jname, lat, lon, cap, tier or "Core City", "Arterial", 4, "Allowed"])
     finally:
         conn.close()
 
@@ -165,14 +175,15 @@ def export_week(
 
 
 def main() -> None:
+    ml_root = Path(__file__).resolve().parents[1]
     try:
         from dotenv import load_dotenv
 
-        load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+        load_dotenv(ml_root.parent / ".env", override=False)
     except ImportError:
         pass
 
-    app_data_dir = Path(__file__).resolve().parents[2] / "data"
+    app_data_dir = Path(os.environ.get("DATA_DIR", str(ml_root.parent / "data")))
     parser = argparse.ArgumentParser(description="Export a week of sensor readings from Postgres to CSV.")
     parser.add_argument("--week", required=True, help="ISO week label, e.g. 2026-W49")
     parser.add_argument("--weekly-dir", type=Path, default=app_data_dir / "weekly")

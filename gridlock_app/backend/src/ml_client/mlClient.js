@@ -1,9 +1,35 @@
 import { config } from '../config/env.js';
 
-const DEFAULT_TIMEOUT_MS = 10000;
+const DEFAULT_TIMEOUT_MS = 45000;
 const CIRCUIT_FAILURE_THRESHOLD = 3;
 const CIRCUIT_COOLDOWN_MS = 30000;
 const MODEL_INFO_CACHE_MS = 60000;
+
+/**
+ * Ensure baseUrl includes a protocol; Render private hostport omits scheme.
+ */
+export function normalizeBaseUrl(rawUrl) {
+  const cleaned = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  return `http://${cleaned}`;
+}
+
+function sanitizeTarget(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return rawUrl || '(unset)';
+  }
+}
+
+function formatFetchError(err, baseUrl) {
+  const causeMsg = err?.cause?.code || err?.cause?.message;
+  const target = sanitizeTarget(baseUrl);
+  const msg = err?.message || 'ML service request failed';
+  return causeMsg ? `${msg} [${causeMsg} -> ${target}]` : `${msg} [${target}]`;
+}
 
 export class MLClient {
   constructor({
@@ -12,7 +38,7 @@ export class MLClient {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     fetchImpl = fetch,
   } = {}) {
-    this.baseUrl = (baseUrl || '').replace(/\/$/, '');
+    this.baseUrl = normalizeBaseUrl(baseUrl);
     this.internalKey = internalKey || '';
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
@@ -90,9 +116,14 @@ export class MLClient {
         }
         lastError = err;
       } catch (err) {
-        lastError = err;
+        const detailed = new Error(formatFetchError(err, this.baseUrl));
+        detailed.name = err?.name || 'Error';
+        lastError = detailed;
         if (err.message && err.message.startsWith('ML service HTTP 4')) {
           throw err;
+        }
+        if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+          break;
         }
       }
     }
@@ -103,6 +134,30 @@ export class MLClient {
 
   async getHealth() {
     return await this._request('/health', { method: 'GET' });
+  }
+
+  /**
+   * Lightweight startup probe that checks target reachability without
+   * opening the runtime circuit breaker.
+   */
+  async probeHealth(timeoutMs = 4000) {
+    if (!this.baseUrl) {
+      return { ok: false, target: '(unset)', error: 'ML_SERVICE_URL not set' };
+    }
+    const target = sanitizeTarget(this.baseUrl);
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/health`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        return { ok: false, target, error: `HTTP ${res.status}` };
+      }
+      const data = await res.json().catch(() => ({}));
+      return { ok: true, target, version: data.model_version || 'ok' };
+    } catch (err) {
+      return { ok: false, target, error: formatFetchError(err, this.baseUrl) };
+    }
   }
 
   async forecastDay(payload) {

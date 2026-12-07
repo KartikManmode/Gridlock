@@ -125,24 +125,26 @@ export class PredictionRepository {
       return officialRows;
     }
 
-    // Otherwise return the latest non-official batch for that target_date
+    // Otherwise return the latest non-official batch per zone for that target_date
     return await db.fetchAll(
-      `WITH latest_batch AS (
-         SELECT MAX(issued_at) AS latest_issued_at
-         FROM daily_forecasts
-         WHERE target_date = $1::date
+      `WITH ranked AS (
+         SELECT df.id, df.target_date::text AS target_date, df.issued_at, df.model_version, df.model_source,
+                df.zone_id, df.geohash, z.junction_name, z.latitude, z.longitude, z.capacity, z.zone_tier,
+                df.slot, df.predicted, df.p10, df.p90, df.model_confidence,
+                df.is_official, df.stale_input, df.input_quality, df.fallback_features_used,
+                MAX(df.issued_at) OVER (PARTITION BY df.zone_id) AS zone_latest_issued_at
+         FROM daily_forecasts df
+         LEFT JOIN zones z ON df.zone_id = z.id
+         WHERE df.target_date = $1::date
+           ${zoneClause}
        )
-       SELECT df.id, df.target_date::text AS target_date, df.issued_at, df.model_version, df.model_source,
-              df.zone_id, df.geohash, z.junction_name, z.latitude, z.longitude, z.capacity, z.zone_tier,
-              df.slot, df.predicted, df.p10, df.p90, df.model_confidence,
-              df.is_official, df.stale_input, df.input_quality, df.fallback_features_used
-       FROM daily_forecasts df
-       CROSS JOIN latest_batch lb
-       LEFT JOIN zones z ON df.zone_id = z.id
-       WHERE df.target_date = $1::date
-         AND df.issued_at = lb.latest_issued_at
-         ${zoneClause}
-       ORDER BY df.geohash ASC, df.slot ASC`,
+       SELECT id, target_date, issued_at, model_version, model_source,
+              zone_id, geohash, junction_name, latitude, longitude, capacity, zone_tier,
+              slot, predicted, p10, p90, model_confidence,
+              is_official, stale_input, input_quality, fallback_features_used
+       FROM ranked
+       WHERE issued_at = zone_latest_issued_at
+       ORDER BY geohash ASC, slot ASC`,
       params
     );
   }
@@ -181,17 +183,24 @@ export class PredictionRepository {
     }
 
     return await db.fetchAll(
-      `SELECT df.zone_id, df.geohash, z.junction_name, df.slot,
+      `WITH slot_actuals AS (
+         SELECT r.zone_id,
+                ((EXTRACT(HOUR FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int * 4)
+                 + (EXTRACT(MINUTE FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int / 15)) AS slot,
+                AVG(r.vehicle_count) AS avg_vehicle_count
+         FROM traffic_sensor_records r
+         WHERE r.recorded_at >= $1::timestamptz
+           AND r.recorded_at < ($2::timestamptz + INTERVAL '15 minutes')
+         GROUP BY r.zone_id, slot
+       )
+       SELECT df.zone_id, df.geohash, z.junction_name, df.slot,
               df.predicted, df.p10, df.p90, df.model_version, df.model_source,
-              ROUND((r.vehicle_count::numeric / GREATEST(1, z.capacity)), 4) AS actual
+              ROUND((sa.avg_vehicle_count::numeric / GREATEST(1, z.capacity)), 4) AS actual
        FROM daily_forecasts df
        JOIN zones z ON df.zone_id = z.id
-       LEFT JOIN traffic_sensor_records r
-         ON r.zone_id = df.zone_id
-        AND r.recorded_at >= $1::timestamptz
-        AND r.recorded_at < $2::timestamptz
-        AND ((EXTRACT(HOUR FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int * 4)
-             + (EXTRACT(MINUTE FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int / 15)) = df.slot
+       LEFT JOIN slot_actuals sa
+         ON sa.zone_id = df.zone_id
+        AND sa.slot = df.slot
        WHERE df.target_date = $3::date
          AND df.is_official = TRUE
          ${zoneClause}

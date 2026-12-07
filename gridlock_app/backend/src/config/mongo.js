@@ -3,9 +3,10 @@ import { config } from './env.js';
 
 let client = null;
 let database = null;
-let isConnecting = false;
+let connectPromise = null;
+let lastMongoError = config.MONGODB_URI ? null : 'MONGODB_URI not set';
 
-const DB_NAME = 'gridlock_predictions';
+const DB_NAME = process.env.MONGO_DB || 'gridlock_predictions';
 
 function getFallbackDirectUri(srvUri) {
   const match = srvUri.match(/^mongodb\+srv:\/\/([^:]+):([^@]+)@([^\/]+)(\/.*)?$/);
@@ -20,43 +21,58 @@ function getFallbackDirectUri(srvUri) {
 
 async function connectMongo() {
   if (database) return database;
-  if (!config.MONGODB_URI) return null;
-  if (isConnecting) return null;
+  if (!config.MONGODB_URI) {
+    lastMongoError = 'MONGODB_URI not set';
+    return null;
+  }
+  if (connectPromise) return connectPromise;
 
-  try {
-    isConnecting = true;
-    let uriToUse = config.MONGODB_URI;
-
+  connectPromise = (async () => {
     try {
-      client = new MongoClient(uriToUse, {
-        serverSelectionTimeoutMS: 3000,
-      });
-      await client.connect();
-    } catch (err) {
-      if (err.message && err.message.includes('querySrv')) {
-        // Fallback for macOS Node c-ares DNS SRV resolution
-        uriToUse = getFallbackDirectUri(config.MONGODB_URI);
+      let uriToUse = config.MONGODB_URI;
+
+      try {
         client = new MongoClient(uriToUse, {
-          serverSelectionTimeoutMS: 4000,
+          serverSelectionTimeoutMS: 10000,
         });
         await client.connect();
-      } else {
-        throw err;
+      } catch (err) {
+        if (err.message && err.message.includes('querySrv')) {
+          // Fallback for macOS Node c-ares DNS SRV resolution
+          uriToUse = getFallbackDirectUri(config.MONGODB_URI);
+          client = new MongoClient(uriToUse, {
+            serverSelectionTimeoutMS: 10000,
+          });
+          await client.connect();
+        } else {
+          throw err;
+        }
       }
-    }
 
-    database = client.db(DB_NAME);
-    return database;
-  } catch (err) {
-    client = null;
-    database = null;
-    return null;
-  } finally {
-    isConnecting = false;
-  }
+      database = client.db(DB_NAME);
+      lastMongoError = null;
+      return database;
+    } catch (err) {
+      lastMongoError = err.message;
+      if (client) {
+        await client.close().catch(() => {});
+      }
+      client = null;
+      database = null;
+      return null;
+    } finally {
+      connectPromise = null;
+    }
+  })();
+
+  return connectPromise;
 }
 
 export const mongo = {
+  getLastError() {
+    return lastMongoError;
+  },
+
   async getDb() {
     if (!database) {
       await connectMongo();
@@ -69,8 +85,18 @@ export const mongo = {
       const db = await this.getDb();
       if (!db) return false;
       const res = await db.command({ ping: 1 });
-      return res.ok === 1;
-    } catch {
+      if (res.ok === 1) {
+        lastMongoError = null;
+        return true;
+      }
+      return false;
+    } catch (err) {
+      lastMongoError = err.message;
+      if (client) {
+        await client.close().catch(() => {});
+      }
+      client = null;
+      database = null;
       return false;
     }
   },
@@ -90,7 +116,7 @@ export const mongo = {
       const res = await col.insertOne(doc);
       return res.insertedId.toString();
     } catch (err) {
-      console.error('[MongoDB] Insert prediction note:', err.message);
+      console.error(`[DB] Mongo insert failed: ${err.message}`);
       return null;
     }
   },

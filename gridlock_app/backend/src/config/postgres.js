@@ -4,6 +4,7 @@ import { config } from './env.js';
 const { Pool } = pg;
 
 let pool = null;
+let lastPgError = config.DATABASE_URL ? null : 'DATABASE_URL not set';
 
 if (config.DATABASE_URL) {
   try {
@@ -15,10 +16,15 @@ if (config.DATABASE_URL) {
       ssl: isLocal ? false : { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 10000,
+    });
+    pool.on('error', (err) => {
+      lastPgError = err.message;
+      console.error(`[DB] Postgres idle pool error: ${err.message}`);
     });
   } catch (err) {
-    console.error('[PostgreSQL] Failed to create connection pool:', err.message);
+    lastPgError = err.message;
+    console.error(`[DB] Postgres pool init failed: ${err.message}`);
   }
 }
 
@@ -73,12 +79,18 @@ export const db = {
     return res.rows.length > 0 ? normalizeRow(res.rows[0]) : null;
   },
 
+  getLastError() {
+    return lastPgError;
+  },
+
   async isConnected() {
     if (!pool) return false;
     try {
       const res = await pool.query('SELECT 1;');
+      lastPgError = null;
       return res.rowCount === 1;
-    } catch {
+    } catch (err) {
+      lastPgError = err.message;
       return false;
     }
   },

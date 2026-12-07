@@ -53,15 +53,30 @@ function normalizeForecastRow(row) {
   };
 }
 
+const ML_WARN_THROTTLE_MS = 60000;
+let lastMlWarnKey = '';
+let lastMlWarnAt = 0;
+
+function logMlFallbackOnce(routeLabel, message) {
+  const key = `${routeLabel}:${message}`;
+  const now = Date.now();
+  if (key !== lastMlWarnKey || now - lastMlWarnAt >= ML_WARN_THROTTLE_MS) {
+    lastMlWarnKey = key;
+    lastMlWarnAt = now;
+    console.warn(`[ML] ${routeLabel} fallback: ${message}`);
+  }
+}
+
 export class ForecastingService {
   /**
    * Read stored forecast from `daily_forecasts` (never calls ML service).
    */
   static async getStoredDayForecast({ date = null, zone = null } = {}) {
     const targetDate = date ? assertIsoDateStr(date) : defaultTomorrowIst();
-    const [rawRows, latestActualsDate] = await Promise.all([
+    const [rawRows, latestActualsDate, latestForecastMeta] = await Promise.all([
       PredictionRepository.findStoredDayForecasts(targetDate, zone),
       PredictionRepository.getLatestActualsDateIst(),
+      PredictionRepository.getLatestOfficialForecastMeta(),
     ]);
 
     const rows = rawRows.map(normalizeForecastRow);
@@ -83,6 +98,7 @@ export class ForecastingService {
       input_quality: meta ? meta.input_quality : null,
       fallback_features_used: fallbackFeatures,
       latest_actuals_date: latestActualsDate,
+      latest_forecast_date: latestForecastMeta ? latestForecastMeta.target_date : null,
       forecasts: rows,
     };
   }
@@ -322,7 +338,7 @@ export class ForecastingService {
       }
     } catch (err) {
       warning = `ML service unreachable (${err.message}); stored non-official forecast with model_source='fallback_baseline'.`;
-      console.warn(`[ForecastingService] ${warning}`);
+      logMlFallbackOnce('POST /forecast/day', err.message);
       modelVersion = BaselineFallback.VERSION;
       modelSource = BaselineFallback.SOURCE;
       fallbackFeatures = ['ml_service_unreachable'];
@@ -374,7 +390,7 @@ export class ForecastingService {
         ...info,
       };
     } catch (err) {
-      console.warn(`[ForecastingService] /model/info unavailable, reporting baseline fallback: ${err.message}`);
+      logMlFallbackOnce('GET /model/info', err.message);
       return {
         model_source: BaselineFallback.SOURCE,
         model_version: BaselineFallback.VERSION,

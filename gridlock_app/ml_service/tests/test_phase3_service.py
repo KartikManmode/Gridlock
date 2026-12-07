@@ -137,6 +137,29 @@ class TestPhase3FastAPIService(unittest.TestCase):
             self.assertLessEqual(pt["predicted"], 1.0)
             self.assertLessEqual(pt["p10"], pt["p90"])
 
+    def test_whatif_weather_override_changes_forecast(self) -> None:
+        base_zone = {
+            "zone_id": 6,
+            "day_d_values": [0.50] * 96,
+            "day_d_minus_6_values": [0.50] * 96,
+        }
+        sunny = self.client.post(
+            "/forecast/day",
+            headers={"X-Internal-Key": "test-internal-key"},
+            json={"target_date": "2026-12-01", "zones": [{**base_zone, "weather": "Sunny", "temperature": 32.0}]},
+        )
+        rainy = self.client.post(
+            "/forecast/day",
+            headers={"X-Internal-Key": "test-internal-key"},
+            json={"target_date": "2026-12-01", "zones": [{**base_zone, "weather": "Rain", "temperature": 22.0}]},
+        )
+        self.assertEqual(sunny.status_code, 200)
+        self.assertEqual(rainy.status_code, 200)
+        s_pts = [p["predicted"] for p in sunny.json()["results"][0]["points"]]
+        r_pts = [p["predicted"] for p in rainy.json()["results"][0]["points"]]
+        max_diff = max(abs(a - b) for a, b in zip(s_pts, r_pts))
+        self.assertGreater(max_diff, 0.005)
+
     def test_admin_reload(self) -> None:
         res = self.client.post(
             "/admin/reload",

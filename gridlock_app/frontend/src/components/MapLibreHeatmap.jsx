@@ -107,16 +107,20 @@ export const MapLibreHeatmap = ({
 
     return {
       type: 'FeatureCollection',
-      features: currentZones.map(zone => {
-        const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
-        const colors = getCongestionColor(level);
-        return {
-          type: 'Feature',
-          id: zone.id,
-          geometry: {
-            type: 'Point',
-            coordinates: [zone.longitude, zone.latitude],
-          },
+      features: currentZones
+        .filter(zone => Number.isFinite(Number(zone.longitude)) && Number.isFinite(Number(zone.latitude)))
+        .map(zone => {
+          const lon = Number(zone.longitude);
+          const lat = Number(zone.latitude);
+          const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
+          const colors = getCongestionColor(level);
+          return {
+            type: 'Feature',
+            id: zone.id,
+            geometry: {
+              type: 'Point',
+              coordinates: [lon, lat],
+            },
           properties: {
             id: zone.id,
             geohash: zone.geohash,
@@ -133,35 +137,26 @@ export const MapLibreHeatmap = ({
     };
   };
 
-  // Build dense city-wide heatmap points so the thermal glow covers all of Bangalore organically
+  // Build calibrated heatmap points (1 point per zone) so density matches actual congestion severity
   const buildHeatmapGeoJSON = () => {
     const currentZones = zonesRef.current;
     const currentSlot = slotIndexRef.current;
     const features = [];
 
-    const spreadOffsets = [
-      [0, 0, 1.0],
-      [0.012, 0.006, 0.72],
-      [-0.012, -0.006, 0.72],
-      [0.006, -0.012, 0.65],
-      [-0.006, 0.012, 0.65],
-      [0.018, -0.005, 0.45],
-      [-0.018, 0.005, 0.45],
-    ];
-
     currentZones.forEach(zone => {
+      const lon = Number(zone.longitude);
+      const lat = Number(zone.latitude);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
       const { volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
-      spreadOffsets.forEach(([dLon, dLat, factor]) => {
-        features.push({
-          type: 'Feature',
-          geometry: {
-            type: 'Point',
-            coordinates: [zone.longitude + dLon, zone.latitude + dLat],
-          },
-          properties: {
-            weight: parseFloat((volume * factor).toFixed(3)),
-          },
-        });
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [lon, lat],
+        },
+        properties: {
+          weight: parseFloat(volume.toFixed(3)),
+        },
       });
     });
 
@@ -186,15 +181,14 @@ export const MapLibreHeatmap = ({
     try {
       const features = map.querySourceFeatures('openmaptiles', {
         sourceLayer: 'transportation',
-        filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'], true, false],
+        filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary'], true, false],
       });
 
       const currentZones = zonesRef.current;
       const cache = roadCacheRef.current;
 
-      // Wide Greater Bangalore city bounding box
-      const MIN_LON = 77.38, MAX_LON = 77.86;
-      const MIN_LAT = 12.74, MAX_LAT = 13.18;
+      // Keep arterial roads near monitored Bangalore junctions (avoids boxy rectangular grid cutoffs)
+      const MAX_ZONE_DIST_SQ = 0.032 * 0.032; // ~3.5km around each junction
 
       for (const f of features) {
         const geom = f.geometry;
@@ -210,9 +204,6 @@ export const MapLibreHeatmap = ({
           const mid = coords[Math.floor(coords.length / 2)];
           const [lon, lat] = mid;
 
-          // Strictly keep roads inside Bangalore
-          if (lon < MIN_LON || lon > MAX_LON || lat < MIN_LAT || lat > MAX_LAT) continue;
-
           const key = `${lon.toFixed(4)},${lat.toFixed(4)},${coords.length}`;
           if (cache.has(key)) continue;
 
@@ -220,8 +211,11 @@ export const MapLibreHeatmap = ({
           let nearest = currentZones[0];
           let minDist = Infinity;
           for (const z of currentZones) {
-            const dLon = z.longitude - lon;
-            const dLat = z.latitude - lat;
+            const zLon = Number(z.longitude);
+            const zLat = Number(z.latitude);
+            if (!Number.isFinite(zLon) || !Number.isFinite(zLat)) continue;
+            const dLon = zLon - lon;
+            const dLat = zLat - lat;
             const dist = dLon * dLon + dLat * dLat;
             if (dist < minDist) {
               minDist = dist;
@@ -229,43 +223,26 @@ export const MapLibreHeatmap = ({
             }
           }
 
-          const roadClass = f.properties?.class || 'minor';
-          const priority = roadClass === 'motorway' ? 0 : roadClass === 'trunk' ? 1 : roadClass === 'primary' ? 2 : roadClass === 'secondary' ? 3 : roadClass === 'tertiary' ? 4 : 5;
+          if (minDist > MAX_ZONE_DIST_SQ) continue;
+
+          const roadClass = f.properties?.class || 'secondary';
+          const priority = roadClass === 'motorway' ? 0 : roadClass === 'trunk' ? 1 : roadClass === 'primary' ? 2 : 3;
 
           cache.set(key, {
             coords,
             mid,
             roadClass,
             nearestZoneId: nearest?.id || 1,
-            nearestBaseLevel: nearest?.current_congestion_level || 'MEDIUM',
+            nearestBaseLevel: nearest?.current_congestion_level || 'LOW',
             dist: minDist,
             priority,
           });
         }
       }
 
-      // Spatially bucket roads across a 12x12 Greater Bangalore grid for dense, city-wide coverage
       if (cache.size > 0) {
-        const GRID_N = 12;
-        const MAX_PER_CELL = 350;
-        const buckets = new Map();
-
-        for (const road of cache.values()) {
-          const [lon, lat] = road.mid;
-          const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((lon - MIN_LON) / (MAX_LON - MIN_LON)) * GRID_N)));
-          const gy = Math.min(GRID_N - 1, Math.max(0, Math.floor(((lat - MIN_LAT) / (MAX_LAT - MIN_LAT)) * GRID_N)));
-          const cellKey = `${gx},${gy}`;
-          if (!buckets.has(cellKey)) buckets.set(cellKey, []);
-          buckets.get(cellKey).push(road);
-        }
-
-        const balanced = [];
-        for (const cellRoads of buckets.values()) {
-          cellRoads.sort((a, b) => a.priority - b.priority);
-          balanced.push(...cellRoads.slice(0, MAX_PER_CELL));
-        }
-
-        realRoadsRef.current = balanced.slice(0, 20000);
+        const sorted = Array.from(cache.values()).sort((a, b) => a.priority - b.priority || a.dist - b.dist);
+        realRoadsRef.current = sorted.slice(0, 1200);
         tripsDataRef.current = buildTrafficTrips();
       }
     } catch {
@@ -315,15 +292,19 @@ export const MapLibreHeatmap = ({
     const currentZones = zonesRef.current;
     const currentSlot = slotIndexRef.current;
 
-    const columnData = currentZones.map((zone) => {
-      const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
-      return {
-        ...zone,
-        congestion_level: level,
-        volume,
-        color: getCongestionRGB(level),
-      };
-    });
+    const columnData = currentZones
+      .filter(zone => Number.isFinite(Number(zone.longitude)) && Number.isFinite(Number(zone.latitude)))
+      .map((zone) => {
+        const { level, volume } = getSlotCongestion(zone.current_congestion_level, zone.id, currentSlot);
+        return {
+          ...zone,
+          longitude: Number(zone.longitude),
+          latitude: Number(zone.latitude),
+          congestion_level: level,
+          volume,
+          color: getCongestionRGB(level),
+        };
+      });
 
     const columnLayer = new ColumnLayer({
       id: 'gridlock-3d-columns',
@@ -334,15 +315,11 @@ export const MapLibreHeatmap = ({
       pickable: true,
       elevationScale: 1,
       getPosition: d => [d.longitude, d.latitude],
-      getFillColor: d => [...d.color, 175],
+      getFillColor: d => [...d.color, 185],
       getLineColor: d => [...d.color, 240],
       lineWidthMinPixels: 1.5,
       getElevation: d => 18 + d.volume * 95,
-      material: {
-        ambient: 0.7,
-        diffuse: 0.65,
-        shininess: 64,
-      },
+      material: false,
       onHover: ({ object, x, y }) => {
         if (object) {
           setHoveredZone({
@@ -361,16 +338,18 @@ export const MapLibreHeatmap = ({
         }
       },
       updateTriggers: {
-        getFillColor: [currentSlot, currentZones],
-        getElevation: [currentSlot, currentZones],
+        getFillColor: [currentSlot, currentZones, forecastMapRef.current],
+        getElevation: [currentSlot, currentZones, forecastMapRef.current],
       },
     });
 
     const activeIncidentZones = (incidentsRef.current || [])
-      .filter(inc => inc.status !== 'RESOLVED')
+      .filter(inc => inc.status === 'REPORTED' || inc.status === 'DISPATCHED')
       .map(inc => {
         const z = currentZones.find(item => item.id === inc.zone_id);
-        return z ? { ...inc, longitude: z.longitude, latitude: z.latitude } : null;
+        return z && Number.isFinite(Number(z.longitude)) && Number.isFinite(Number(z.latitude))
+          ? { ...inc, longitude: Number(z.longitude), latitude: Number(z.latitude) }
+          : null;
       })
       .filter(Boolean);
 
@@ -409,12 +388,18 @@ export const MapLibreHeatmap = ({
   const zoneBounds = useMemo(() => {
     if (!zones || zones.length === 0) return null;
     let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+    let valid = false;
     zones.forEach(z => {
-      if (z.longitude < minLon) minLon = z.longitude;
-      if (z.longitude > maxLon) maxLon = z.longitude;
-      if (z.latitude < minLat) minLat = z.latitude;
-      if (z.latitude > maxLat) maxLat = z.latitude;
+      const lon = Number(z.longitude);
+      const lat = Number(z.latitude);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+      valid = true;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
     });
+    if (!valid) return null;
     return [
       [minLon - 0.015, minLat - 0.015],
       [maxLon + 0.015, maxLat + 0.015],
@@ -493,7 +478,7 @@ export const MapLibreHeatmap = ({
           );
         }
 
-        // 0b. Permanent subtle illuminated road skeleton across all zoom levels (including minor streets)
+        // 0b. Subtle illuminated arterial road skeleton
         if (map.getSource('openmaptiles') && !map.getLayer('gridlock-road-skeleton')) {
           map.addLayer(
             {
@@ -501,9 +486,9 @@ export const MapLibreHeatmap = ({
               source: 'openmaptiles',
               'source-layer': 'transportation',
               type: 'line',
-              minzoom: 9,
+              minzoom: 10,
               maxzoom: 20,
-              filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false],
+              filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary'], true, false],
               paint: {
                 'line-color': [
                   'match',
@@ -511,11 +496,10 @@ export const MapLibreHeatmap = ({
                   'motorway', '#38bdf8',
                   'trunk', '#0ea5e9',
                   'primary', '#0284c7',
-                  'secondary', '#0369a1',
                   '#1e293b',
                 ],
-                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 14, 1.6],
-                'line-opacity': 0.35,
+                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 14, 1.3],
+                'line-opacity': 0.18,
               },
             },
             firstSymbolId
@@ -528,32 +512,54 @@ export const MapLibreHeatmap = ({
           data: buildZonePointsGeoJSON(),
         });
 
-        // 2. Dense Heatmap Source
+        // 2. Calibrated Heatmap Source
         map.addSource('heatmap-source', {
           type: 'geojson',
           data: buildHeatmapGeoJSON(),
         });
 
-        // Layer 0: Subtle City-Wide Thermal Heatmap Glow
+        // Layer 0: Calibrated Thermal Heatmap (colors match zone congestion severity)
         map.addLayer({
           id: 'zones-heatmap',
           type: 'heatmap',
           source: 'heatmap-source',
           paint: {
-            'heatmap-weight': ['interpolate', ['linear'], ['get', 'weight'], 0, 0.15, 1, 1.2],
-            'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 9, 1.0, 14, 1.6],
+            'heatmap-weight': [
+              'interpolate',
+              ['linear'],
+              ['get', 'weight'],
+              0, 0.05,
+              0.35, 0.22,
+              0.55, 0.52,
+              0.75, 0.85,
+              1.0, 1.0,
+            ],
+            'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 9, 0.72, 13, 0.95, 15, 1.1],
             'heatmap-color': [
               'interpolate',
               ['linear'],
               ['heatmap-density'],
               0, 'rgba(0, 0, 0, 0)',
-              0.2, 'rgba(34, 197, 94, 0.20)',
-              0.45, 'rgba(234, 179, 8, 0.32)',
-              0.7, 'rgba(249, 115, 22, 0.45)',
-              0.95, 'rgba(220, 38, 38, 0.60)',
+              0.15, 'rgba(34, 197, 94, 0.26)',
+              0.42, 'rgba(234, 179, 8, 0.36)',
+              0.68, 'rgba(249, 115, 22, 0.48)',
+              0.92, 'rgba(220, 38, 38, 0.62)',
             ],
-            'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 9, 38, 12, 70, 15, 110],
-            'heatmap-opacity': 0.58,
+            'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 9, 24, 12, 46, 15, 82],
+            'heatmap-opacity': 0.72,
+          },
+        });
+
+        // Layer 0c: Per-zone thermal aura so each junction radiates its true color without false overlap inflation
+        map.addLayer({
+          id: 'zones-thermal-aura',
+          type: 'circle',
+          source: 'zones-points-source',
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 16, 12, 34, 15, 62],
+            'circle-color': ['get', 'color'],
+            'circle-opacity': 0.24,
+            'circle-blur': 0.85,
           },
         });
 
@@ -572,8 +578,8 @@ export const MapLibreHeatmap = ({
 
         let t = 0;
         const animate = () => {
-          t = (t + 1.8) % 400;
-          if (deckOverlayRef.current) {
+          if (!document.hidden && deckOverlayRef.current) {
+            t = (t + 1.8) % 400;
             deckOverlayRef.current.setProps({
               layers: buildDeckLayers(t),
             });
@@ -629,7 +635,7 @@ export const MapLibreHeatmap = ({
           if (e.features && e.features.length > 0) {
             const feature = e.features[0];
             const zoneId = feature.properties?.id;
-            const matched = zonesRef.current.find(z => z.id === zoneId);
+            const matched = zonesRef.current.find(z => Number(z.id) === Number(zoneId));
             if (matched) {
               setHoveredZone({
                 ...matched,
@@ -651,7 +657,7 @@ export const MapLibreHeatmap = ({
         const handleClick = (e) => {
           if (e.features && e.features.length > 0) {
             const zoneId = e.features[0].properties?.id;
-            const matched = zonesRef.current.find(z => z.id === zoneId);
+            const matched = zonesRef.current.find(z => Number(z.id) === Number(zoneId));
             if (matched) {
               onSelectZone(matched);
             }
@@ -697,25 +703,11 @@ export const MapLibreHeatmap = ({
     };
   }, [webglFailed, webglStatus.supported]);
 
-  // If WebGL is not supported or failed to initialize, render the robust 2D Canvas/SVG Map
-  if (webglFailed || !webglStatus.supported) {
-    return (
-      <Tactical2DMap
-        zones={zones}
-        incidents={incidents}
-        selectedZone={selectedZone}
-        onSelectZone={onSelectZone}
-        slotIndex={slotIndex}
-        forecastByZoneSlot={forecastByZoneSlot}
-        webglDisabledReason={webglStatus.reason}
-      />
-    );
-  }
-
-  // Update GeoJSON sources whenever zones or slotIndex changes
+  // Update GeoJSON sources and deck.gl overlay whenever zones, slotIndex, or forecastByZoneSlot changes
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !isMapReady) return;
 
     const source = map.getSource('zones-source');
     if (source) {
@@ -730,37 +722,45 @@ export const MapLibreHeatmap = ({
       heatmapSource.setData(buildHeatmapGeoJSON());
     }
     tripsDataRef.current = buildTrafficTrips();
-  }, [slotIndex, zones, forecastByZoneSlot]);
+    if (deckOverlayRef.current) {
+      deckOverlayRef.current.setProps({
+        layers: buildDeckLayers(0),
+      });
+    }
+  }, [slotIndex, zones, forecastByZoneSlot, isMapReady, webglFailed, webglStatus.supported]);
 
   // Sync clean junction markers for all Bangalore junctions
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
     if (!map || !isMapReady) return;
 
     markersRef.current.forEach(m => m.remove());
     markersRef.current = [];
 
-    const scored = zones.map(z => ({
-      zone: z,
-      ...getSlotCongestion(z.current_congestion_level, z.id, slotIndex),
-    }));
+    const scored = zones
+      .filter(z => Number.isFinite(Number(z.longitude)) && Number.isFinite(Number(z.latitude)))
+      .map(z => ({
+        zone: z,
+        ...getSlotCongestion(z.current_congestion_level, z.id, slotIndex),
+      }));
 
     scored.forEach(({ zone, level, volume, p10, p90, hasStored }) => {
       const isSelected = selectedZone?.id === zone.id;
 
       const colors = getCongestionColor(level);
       const el = document.createElement('div');
-      el.className = 'group cursor-pointer select-none';
+      el.className = `group cursor-pointer select-none ${isSelected ? 'z-20' : 'hover:z-30'}`;
 
       el.innerHTML = `
-        <div class="px-2 py-0.5 rounded-full backdrop-blur-md shadow-xl transition-transform transform hover:scale-105 flex items-center space-x-1.5 border ${
+        <div class="px-1.5 py-0.5 rounded-full backdrop-blur-md shadow-lg transition-transform transform hover:scale-105 flex items-center space-x-1 border ${
           isSelected
             ? 'bg-sky-500/95 border-white text-white font-bold ring-2 ring-sky-400/60'
             : 'bg-slate-950/85 border-slate-700/80 text-slate-100 hover:border-slate-400'
         }">
-          <span class="w-2 h-2 rounded-full inline-block" style="background-color: ${colors.hex}; box-shadow: 0 0 8px ${colors.hex}"></span>
-          <span class="text-[10px] font-semibold tracking-tight whitespace-nowrap">${zone.junction_name.split(' ')[0]}</span>
-          <span class="text-[10px] font-mono font-bold" style="color: ${isSelected ? '#ffffff' : colors.hex}">${Math.round(volume * 100)}%</span>
+          <span class="w-1.5 h-1.5 rounded-full inline-block shrink-0" style="background-color: ${colors.hex}; box-shadow: 0 0 6px ${colors.hex}"></span>
+          <span class="text-[9.5px] font-semibold tracking-tight whitespace-nowrap">${zone.junction_name.split(' ')[0]}</span>
+          <span class="text-[9.5px] font-mono font-bold" style="color: ${isSelected ? '#ffffff' : colors.hex}">${Math.round(volume * 100)}%</span>
         </div>
       `;
 
@@ -793,32 +793,52 @@ export const MapLibreHeatmap = ({
       });
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
-        .setLngLat([zone.longitude, zone.latitude])
+        .setLngLat([Number(zone.longitude), Number(zone.latitude)])
         .addTo(map);
 
       markersRef.current.push(marker);
     });
-  }, [zones, slotIndex, selectedZone, isMapReady, forecastByZoneSlot]);
+  }, [zones, slotIndex, selectedZone, isMapReady, forecastByZoneSlot, webglFailed, webglStatus.supported]);
 
   // Fit bounds when zones change if bounds are defined
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     if (isMapReady && zoneBounds && mapRef.current) {
       fitToAllZones();
     }
-  }, [zoneBounds, isMapReady]);
+  }, [zoneBounds, isMapReady, webglFailed, webglStatus.supported]);
 
   // Center on selected zone if changed
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
     if (!map || !selectedZone) return;
+    const lon = Number(selectedZone.longitude);
+    const lat = Number(selectedZone.latitude);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
 
     map.flyTo({
-      center: [selectedZone.longitude, selectedZone.latitude],
+      center: [lon, lat],
       zoom: 13.5,
       essential: true,
       duration: 900,
     });
-  }, [selectedZone]);
+  }, [selectedZone, webglFailed, webglStatus.supported]);
+
+  // If WebGL is not supported or failed to initialize, render the robust 2D Canvas/SVG Map
+  if (webglFailed || !webglStatus.supported) {
+    return (
+      <Tactical2DMap
+        zones={zones}
+        incidents={incidents}
+        selectedZone={selectedZone}
+        onSelectZone={onSelectZone}
+        slotIndex={slotIndex}
+        forecastByZoneSlot={forecastByZoneSlot}
+        webglDisabledReason={webglStatus.reason}
+      />
+    );
+  }
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950">
@@ -837,7 +857,7 @@ export const MapLibreHeatmap = ({
       {!isMapReady && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm z-30">
           <div className="flex flex-col items-center space-y-3">
-            <div className="w-10 h-10 border-3 border-sky-500 border-t-transparent rounded-full animate-spin" />
+            <div className="w-10 h-10 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
             <span className="text-sm font-semibold text-slate-300">Initializing Gridlock Map Engine...</span>
           </div>
         </div>
@@ -881,8 +901,9 @@ export const MapLibreHeatmap = ({
       {/* Rich Hover Tooltip */}
       {hoveredZone && tooltipPos && (() => {
         const slotStats = getSlotCongestion(hoveredZone.current_congestion_level, hoveredZone.id, slotIndex);
-        const vol = hoveredZone.forecast_volume ?? slotStats.volume;
-        const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && i.status !== 'RESOLVED').length;
+        const vol = slotStats.volume;
+        const level = slotStats.level;
+        const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && (i.status === 'REPORTED' || i.status === 'DISPATCHED')).length;
 
         return (
           <div
@@ -899,11 +920,11 @@ export const MapLibreHeatmap = ({
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
               <div className="text-slate-400">{slotStats.hasStored ? 'Forecast:' : 'Zone Baseline:'}</div>
               <div className={`text-right font-semibold ${
-                hoveredZone.current_congestion_level === 'SEVERE' ? 'text-red-400' :
-                hoveredZone.current_congestion_level === 'HIGH' ? 'text-orange-400' :
-                hoveredZone.current_congestion_level === 'MEDIUM' ? 'text-yellow-400' : 'text-emerald-400'
+                level === 'SEVERE' ? 'text-red-400' :
+                level === 'HIGH' ? 'text-orange-400' :
+                level === 'MEDIUM' ? 'text-yellow-400' : 'text-emerald-400'
               }`}>
-                {hoveredZone.current_congestion_level} ({Math.round(vol * 100)}%)
+                {level} ({Math.round(vol * 100)}%)
               </div>
 
               {slotStats.p10 !== null && slotStats.p90 !== null && (

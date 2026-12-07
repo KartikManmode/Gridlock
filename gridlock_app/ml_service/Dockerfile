@@ -5,6 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
     MPLCONFIGDIR=/tmp/matplotlib-gridlock \
+    DATA_DIR=/app/data \
     PORT=8001
 
 WORKDIR /app
@@ -22,6 +23,8 @@ COPY registry ./registry
 COPY jobs ./jobs
 COPY training ./training
 COPY artifacts ./artifacts
+
+RUN mkdir -p /app/data/weekly ./artifacts/local_current ./artifacts/registry/versions
 
 EXPOSE 8001
 

@@ -12,8 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import urllib.error
-import urllib.request
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -24,6 +22,7 @@ import numpy as np
 from app.blend import horizon_bucket
 from app.features import IST, MAX_DEMAND, MIN_DEMAND
 from jobs.export_week import export_week, resolve_database_url
+from jobs.http_client import post_json
 from registry.storage import ModelRegistryStorage, build_storage_from_env
 
 DRIFT_MAE_MULTIPLIER = 1.5
@@ -224,27 +223,26 @@ def call_ml_forecast_day(
     internal_key: str,
     target_date: date,
     zone_inputs: list[dict[str, Any]],
-    timeout_s: int = 15,
+    timeout_s: int = 60,
 ) -> dict[str, Any]:
-    url = f"{ml_service_url.rstrip('/')}/forecast/day"
-    payload = json.dumps({
-        "target_date": target_date.isoformat(),
-        "zones": [
-            {
-                "zone_id": int(z["zone_id"]),
-                "geohash": z["geohash"],
-                "day_d_values": z["day_d_values"],
-                "day_d_minus_6_values": z["day_d_minus_6_values"],
-            }
-            for z in zone_inputs
-        ],
-    }).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if internal_key:
-        headers["X-Internal-Key"] = internal_key
-    req = urllib.request.Request(url, data=payload, method="POST", headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return post_json(
+        ml_service_url,
+        "/forecast/day",
+        internal_key=internal_key,
+        timeout_s=timeout_s,
+        body={
+            "target_date": target_date.isoformat(),
+            "zones": [
+                {
+                    "zone_id": int(z["zone_id"]),
+                    "geohash": z["geohash"],
+                    "day_d_values": z["day_d_values"],
+                    "day_d_minus_6_values": z["day_d_minus_6_values"],
+                }
+                for z in zone_inputs
+            ],
+        },
+    )
 
 
 def _ist_day_bounds_utc(day_d: date) -> tuple[datetime, datetime]:
@@ -294,6 +292,13 @@ def run_daily_job(
     import psycopg2
 
     ml_root = Path(__file__).resolve().parents[1]
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(ml_root.parent / ".env", override=False)
+    except ImportError:
+        pass
+
     data_dir = Path(os.environ.get("DATA_DIR", str(ml_root.parent / "data")))
     weekly_dir = weekly_dir or (data_dir / "weekly")
     zones_csv = zones_csv or (data_dir / "zones.csv")
@@ -365,21 +370,27 @@ def run_daily_job(
             # 2. Evaluate the official forecast previously issued for day D
             cur.execute(
                 """
+                WITH slot_actuals AS (
+                    SELECT r.zone_id,
+                           ((EXTRACT(HOUR FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int * 4)
+                            + (EXTRACT(MINUTE FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int / 15)) AS slot,
+                           AVG(r.vehicle_count) AS avg_vehicle_count
+                    FROM traffic_sensor_records r
+                    WHERE r.recorded_at >= %s AND r.recorded_at < %s
+                    GROUP BY r.zone_id, slot
+                )
                 SELECT
                     df.zone_id,
                     df.slot,
                     df.predicted,
-                    (r.vehicle_count::float / GREATEST(1, z.capacity)) AS actual_demand,
+                    (sa.avg_vehicle_count::float / GREATEST(1, z.capacity)) AS actual_demand,
                     df.model_version,
                     df.model_source
                 FROM daily_forecasts df
                 JOIN zones z ON df.zone_id = z.id
-                JOIN traffic_sensor_records r
-                  ON r.zone_id = df.zone_id
-                 AND r.recorded_at >= %s
-                 AND r.recorded_at < %s
-                 AND ((EXTRACT(HOUR FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int * 4)
-                      + (EXTRACT(MINUTE FROM (r.recorded_at AT TIME ZONE 'Asia/Kolkata'))::int / 15)) = df.slot
+                JOIN slot_actuals sa
+                  ON sa.zone_id = df.zone_id
+                 AND sa.slot = df.slot
                 WHERE df.target_date = %s
                   AND df.is_official = TRUE
                 """,
@@ -482,11 +493,56 @@ def run_daily_job(
                     fb_union.update(["day_d_mean", "day_d_peak", "day_d_last_hour_mean", "lag_24h"])
                 fallback_features_used = sorted(fb_union)
 
+                forecast_rows_to_insert = []
                 for z_res in ml_resp["results"]:
                     zid = int(z_res["zone_id"])
                     gh = str(z_res["geohash"])
                     z_fb = sorted(set(z_res.get("fallback_features_used") or []) | fb_union)
                     for pt in z_res["points"]:
+                        forecast_rows_to_insert.append((
+                            next_target_date,
+                            issued_at_str,
+                            forecast_model_version,
+                            forecast_model_source,
+                            zid,
+                            gh,
+                            int(pt["slot"]),
+                            float(pt["predicted"]),
+                            float(pt["p10"]),
+                            float(pt["p90"]),
+                            float(pt.get("model_confidence", 0.5)),
+                            stale_input,
+                            input_quality,
+                            z_fb,
+                        ))
+
+                if hasattr(cur, "connection"):
+                    from psycopg2.extras import execute_values
+
+                    chunk_rows = [
+                        (r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], True, r[11], r[12], r[13])
+                        for r in forecast_rows_to_insert
+                    ]
+                    inserted_res = execute_values(
+                        cur,
+                        """
+                        INSERT INTO daily_forecasts (
+                            target_date, issued_at, model_version, model_source,
+                            zone_id, geohash, slot, predicted, p10, p90,
+                            model_confidence, is_official, stale_input, input_quality,
+                            fallback_features_used
+                        )
+                        VALUES %s
+                        ON CONFLICT (target_date, geohash, slot) WHERE is_official = TRUE DO NOTHING
+                        RETURNING id
+                        """,
+                        chunk_rows,
+                        page_size=500,
+                        fetch=True,
+                    )
+                    official_rows_inserted += len(inserted_res)
+                else:
+                    for row_params in forecast_rows_to_insert:
                         cur.execute(
                             """
                             INSERT INTO daily_forecasts (
@@ -498,22 +554,7 @@ def run_daily_job(
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)
                             ON CONFLICT (target_date, geohash, slot) WHERE is_official = TRUE DO NOTHING
                             """,
-                            (
-                                next_target_date,
-                                issued_at_str,
-                                forecast_model_version,
-                                forecast_model_source,
-                                zid,
-                                gh,
-                                int(pt["slot"]),
-                                float(pt["predicted"]),
-                                float(pt["p10"]),
-                                float(pt["p90"]),
-                                float(pt.get("model_confidence", 0.5)),
-                                stale_input,
-                                input_quality,
-                                z_fb,
-                            ),
+                            row_params,
                         )
                         official_rows_inserted += cur.rowcount
 

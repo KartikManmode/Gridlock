@@ -193,7 +193,8 @@ def train_and_evaluate(
     # 4. Save artifacts, metrics.json, and manifest.json
     output_dir.mkdir(parents=True, exist_ok=True)
     version = model_version or f"model_{week_labels[-1]}"
-    repo_root = Path(__file__).resolve().parents[3]
+    parents = Path(__file__).resolve().parents
+    repo_root = parents[3] if len(parents) > 3 else parents[-1]
 
     bundle = {
         "version": version,

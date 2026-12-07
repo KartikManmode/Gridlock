@@ -12,7 +12,6 @@ import json
 import os
 import pickle
 import tempfile
-import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ import numpy as np
 from app.blend import apply_post_processors, combine_predictions
 from app.features import ClimatologyStore, IST, MAX_DEMAND, MIN_DEMAND
 from jobs.export_week import export_week, resolve_database_url
+from jobs.http_client import post_json
 from jobs.weekly_index import parse_iso_week_bounds, refresh_weekly_index
 from registry.storage import ModelRegistryStorage, build_storage_from_env
 from training.data import (
@@ -146,16 +146,14 @@ def evaluate_bundle_on_week(
     }
 
 
-def trigger_admin_reload(ml_service_url: str, internal_key: str) -> dict[str, Any]:
-    url = f"{ml_service_url.rstrip('/')}/admin/reload"
-    req = urllib.request.Request(
-        url,
-        data=b"",
-        method="POST",
-        headers={"X-Internal-Key": internal_key} if internal_key else {},
+def trigger_admin_reload(ml_service_url: str, internal_key: str, timeout_s: int = 60) -> dict[str, Any]:
+    return post_json(
+        ml_service_url,
+        "/admin/reload",
+        internal_key=internal_key,
+        body=None,
+        timeout_s=timeout_s,
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def rollback_version(
@@ -222,6 +220,13 @@ def run_weekly_retrain(
     as_of_ist: datetime | None = None,
 ) -> dict[str, Any]:
     ml_root = Path(__file__).resolve().parents[1]
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(ml_root.parent / ".env", override=False)
+    except ImportError:
+        pass
+
     data_dir = Path(os.environ.get("DATA_DIR", str(ml_root.parent / "data")))
     weekly_dir = weekly_dir or (data_dir / "weekly")
     zones_csv = zones_csv or (data_dir / "zones.csv")

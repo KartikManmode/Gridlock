@@ -62,11 +62,18 @@ def load_current_predictor() -> tuple[ModelPredictor, dict[str, Any], dict[str, 
     from registry.storage import build_storage_from_env
 
     storage = build_storage_from_env()
-    current = storage.load_current()
-    if current is None:
-        raise RuntimeError(
-            "Model registry has no 'current' model version promoted yet."
-        )
-    bundle, manifest, drift_status = current
-    pipeline_status = storage.get_pipeline_status()
-    return ModelPredictor(bundle, manifest), drift_status, pipeline_status
+    try:
+        current = storage.load_current()
+        if current is None:
+            raise RuntimeError(
+                "Model registry has no 'current' model version promoted yet."
+            )
+        bundle, manifest, drift_status = current
+        pipeline_status = storage.get_pipeline_status()
+        return ModelPredictor(bundle, manifest), drift_status, pipeline_status
+    finally:
+        if hasattr(storage, "client"):
+            try:
+                storage.client.close()
+            except Exception:
+                pass
