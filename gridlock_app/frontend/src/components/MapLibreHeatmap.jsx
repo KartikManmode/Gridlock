@@ -338,8 +338,8 @@ export const MapLibreHeatmap = ({
         }
       },
       updateTriggers: {
-        getFillColor: [currentSlot, currentZones],
-        getElevation: [currentSlot, currentZones],
+        getFillColor: [currentSlot, currentZones, forecastMapRef.current],
+        getElevation: [currentSlot, currentZones, forecastMapRef.current],
       },
     });
 
@@ -703,11 +703,11 @@ export const MapLibreHeatmap = ({
     };
   }, [webglFailed, webglStatus.supported]);
 
-  // Update GeoJSON sources whenever zones or slotIndex changes
+  // Update GeoJSON sources and deck.gl overlay whenever zones, slotIndex, or forecastByZoneSlot changes
   useEffect(() => {
     if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !isMapReady) return;
 
     const source = map.getSource('zones-source');
     if (source) {
@@ -722,6 +722,11 @@ export const MapLibreHeatmap = ({
       heatmapSource.setData(buildHeatmapGeoJSON());
     }
     tripsDataRef.current = buildTrafficTrips();
+    if (deckOverlayRef.current) {
+      deckOverlayRef.current.setProps({
+        layers: buildDeckLayers(0),
+      });
+    }
   }, [slotIndex, zones, forecastByZoneSlot, isMapReady, webglFailed, webglStatus.supported]);
 
   // Sync clean junction markers for all Bangalore junctions
@@ -896,7 +901,8 @@ export const MapLibreHeatmap = ({
       {/* Rich Hover Tooltip */}
       {hoveredZone && tooltipPos && (() => {
         const slotStats = getSlotCongestion(hoveredZone.current_congestion_level, hoveredZone.id, slotIndex);
-        const vol = hoveredZone.forecast_volume ?? slotStats.volume;
+        const vol = slotStats.volume;
+        const level = slotStats.level;
         const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && (i.status === 'REPORTED' || i.status === 'DISPATCHED')).length;
 
         return (
@@ -914,11 +920,11 @@ export const MapLibreHeatmap = ({
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
               <div className="text-slate-400">{slotStats.hasStored ? 'Forecast:' : 'Zone Baseline:'}</div>
               <div className={`text-right font-semibold ${
-                hoveredZone.current_congestion_level === 'SEVERE' ? 'text-red-400' :
-                hoveredZone.current_congestion_level === 'HIGH' ? 'text-orange-400' :
-                hoveredZone.current_congestion_level === 'MEDIUM' ? 'text-yellow-400' : 'text-emerald-400'
+                level === 'SEVERE' ? 'text-red-400' :
+                level === 'HIGH' ? 'text-orange-400' :
+                level === 'MEDIUM' ? 'text-yellow-400' : 'text-emerald-400'
               }`}>
-                {hoveredZone.current_congestion_level} ({Math.round(vol * 100)}%)
+                {level} ({Math.round(vol * 100)}%)
               </div>
 
               {slotStats.p10 !== null && slotStats.p90 !== null && (

@@ -48,6 +48,8 @@ export function App() {
   const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM IST
   const hasAutoAlignedDateRef = useRef(false);
   const hasAutoAlignedEvalRef = useRef(false);
+  const forecastReqIdRef = useRef(0);
+  const evalReqIdRef = useRef(0);
 
   const [zones, setZones] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -91,8 +93,10 @@ export function App() {
   };
 
   const loadForecastForDate = async (dateStr) => {
+    const reqId = ++forecastReqIdRef.current;
     try {
       const res = await fetchDayForecast(dateStr);
+      if (reqId !== forecastReqIdRef.current) return;
       if (
         !hasAutoAlignedDateRef.current &&
         (!res?.forecasts || res.forecasts.length === 0) &&
@@ -106,14 +110,17 @@ export function App() {
       hasAutoAlignedDateRef.current = true;
       setDayForecast(res);
     } catch (err) {
+      if (reqId !== forecastReqIdRef.current) return;
       showError(`Unable to load stored forecast for ${dateStr}: ${err.message}`);
       setDayForecast(null);
     }
   };
 
   const loadEvaluationForDate = async (dateStr) => {
+    const reqId = ++evalReqIdRef.current;
     try {
       const res = await fetchDayEvaluation(dateStr);
+      if (reqId !== evalReqIdRef.current) return;
       if (
         !hasAutoAlignedEvalRef.current &&
         (!res?.per_zone || res.per_zone.length === 0) &&
@@ -127,6 +134,7 @@ export function App() {
       hasAutoAlignedEvalRef.current = true;
       setDayEvaluation(res);
     } catch {
+      if (reqId !== evalReqIdRef.current) return;
       setDayEvaluation(null);
     }
   };
@@ -306,6 +314,15 @@ export function App() {
             {effectiveModelSource} ({effectiveModelVersion})
           </span>
 
+          {dayForecast && !dayForecast.found && dayForecast.latest_forecast_date && (
+            <button
+              type="button"
+              onClick={() => setSelectedDate(dayForecast.latest_forecast_date)}
+              className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-semibold hover:bg-amber-500/30 cursor-pointer"
+            >
+              No forecast for {selectedDate} · Jump to {dayForecast.latest_forecast_date}
+            </button>
+          )}
           {dayForecast?.is_official && (
             <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
               official
