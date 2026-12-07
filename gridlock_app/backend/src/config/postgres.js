@@ -6,13 +6,30 @@ const { Pool } = pg;
 let pool = null;
 let lastPgError = config.DATABASE_URL ? null : 'DATABASE_URL not set';
 
+function normalizePgConnectionString(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const sslMode = parsed.searchParams.get('sslmode');
+    if (
+      sslMode &&
+      ['prefer', 'require', 'verify-ca'].includes(sslMode) &&
+      !parsed.searchParams.has('uselibpqcompat')
+    ) {
+      parsed.searchParams.set('uselibpqcompat', 'true');
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 if (config.DATABASE_URL) {
   try {
     const isLocal =
       config.DATABASE_URL.includes('localhost') ||
       config.DATABASE_URL.includes('127.0.0.1');
     pool = new Pool({
-      connectionString: config.DATABASE_URL,
+      connectionString: normalizePgConnectionString(config.DATABASE_URL),
       ssl: isLocal ? false : { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
