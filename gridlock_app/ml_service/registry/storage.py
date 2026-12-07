@@ -165,7 +165,7 @@ class GridFSModelStorage(ModelRegistryStorage):
         from gridfs import GridFSBucket
         from pymongo import MongoClient
 
-        self.client = MongoClient(mongo_uri, serverSelectionTimeoutMS=10000)
+        self.client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
         self.db = self.client[db_name]
         self.bucket = GridFSBucket(self.db, bucket_name="ml_models")
         self.versions_col = self.db["model_registry_versions"]

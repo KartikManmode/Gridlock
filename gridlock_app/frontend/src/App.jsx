@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Clock } from 'lucide-react';
 import { Header } from './components/Header';
 import { MapLibreHeatmap } from './components/MapLibreHeatmap';
@@ -46,10 +46,6 @@ export function App() {
   const [selectedDate, setSelectedDate] = useState(() => getTomorrowIstDate());
   const [evalDate, setEvalDate] = useState(() => getYesterdayIstDate());
   const [slotIndex, setSlotIndex] = useState(36); // Default 09:00 AM IST
-  const hasAutoAlignedDateRef = useRef(false);
-  const hasAutoAlignedEvalRef = useRef(false);
-  const forecastReqIdRef = useRef(0);
-  const evalReqIdRef = useRef(0);
 
   const [zones, setZones] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -93,48 +89,20 @@ export function App() {
   };
 
   const loadForecastForDate = async (dateStr) => {
-    const reqId = ++forecastReqIdRef.current;
     try {
       const res = await fetchDayForecast(dateStr);
-      if (reqId !== forecastReqIdRef.current) return;
-      if (
-        !hasAutoAlignedDateRef.current &&
-        (!res?.forecasts || res.forecasts.length === 0) &&
-        res?.latest_forecast_date &&
-        res.latest_forecast_date !== dateStr
-      ) {
-        hasAutoAlignedDateRef.current = true;
-        setSelectedDate(res.latest_forecast_date);
-        return;
-      }
-      hasAutoAlignedDateRef.current = true;
       setDayForecast(res);
     } catch (err) {
-      if (reqId !== forecastReqIdRef.current) return;
       showError(`Unable to load stored forecast for ${dateStr}: ${err.message}`);
       setDayForecast(null);
     }
   };
 
   const loadEvaluationForDate = async (dateStr) => {
-    const reqId = ++evalReqIdRef.current;
     try {
       const res = await fetchDayEvaluation(dateStr);
-      if (reqId !== evalReqIdRef.current) return;
-      if (
-        !hasAutoAlignedEvalRef.current &&
-        (!res?.per_zone || res.per_zone.length === 0) &&
-        res?.latest_actuals_date &&
-        res.latest_actuals_date !== dateStr
-      ) {
-        hasAutoAlignedEvalRef.current = true;
-        setEvalDate(res.latest_actuals_date);
-        return;
-      }
-      hasAutoAlignedEvalRef.current = true;
       setDayEvaluation(res);
     } catch {
-      if (reqId !== evalReqIdRef.current) return;
       setDayEvaluation(null);
     }
   };
@@ -179,17 +147,6 @@ export function App() {
     return dayForecast.forecasts.filter((r) => Number(r.zone_id) === Number(selectedZone.id));
   }, [selectedZone, dayForecast]);
 
-  const effectiveKpis = useMemo(() => {
-    if (!dayForecast?.forecasts?.length) return kpis;
-    const slotRows = dayForecast.forecasts.filter((r) => Number(r.slot) === Number(slotIndex));
-    if (!slotRows.length) return kpis;
-    const avg = slotRows.reduce((sum, r) => sum + Number(r.predicted || 0), 0) / slotRows.length;
-    return {
-      ...kpis,
-      city_wide_congestion_index: Number((avg * 100).toFixed(1)),
-    };
-  }, [kpis, dayForecast, slotIndex]);
-
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
     if (user?.role !== 'admin') {
@@ -233,7 +190,6 @@ export function App() {
 
   const handleResolveIncident = async (incidentId) => {
     try {
-      const target = incidents.find((inc) => inc.id === incidentId);
       await resolveIncident(incidentId);
       setIncidents((prev) =>
         prev.map((inc) =>
@@ -243,10 +199,6 @@ export function App() {
       setKpis((prev) => ({
         ...prev,
         active_incidents_count: Math.max(0, prev.active_incidents_count - 1),
-        dispatched_units_count:
-          target?.status === 'DISPATCHED'
-            ? Math.max(0, prev.dispatched_units_count - 1)
-            : prev.dispatched_units_count,
       }));
     } catch (err) {
       showError(err.message);
@@ -277,7 +229,7 @@ export function App() {
         onDateChange={setSelectedDate}
         isMatrixOpen={isMatrixOpen}
         onToggleMatrix={() => setIsMatrixOpen((prev) => !prev)}
-        kpis={effectiveKpis}
+        kpis={kpis}
         onOpenReportModal={() => {
           setPreselectedZoneForReport(selectedZone || zones[0]);
           setIsReportModalOpen(true);
@@ -314,15 +266,6 @@ export function App() {
             {effectiveModelSource} ({effectiveModelVersion})
           </span>
 
-          {dayForecast && !dayForecast.found && dayForecast.latest_forecast_date && (
-            <button
-              type="button"
-              onClick={() => setSelectedDate(dayForecast.latest_forecast_date)}
-              className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-semibold hover:bg-amber-500/30 cursor-pointer"
-            >
-              No forecast for {selectedDate} · Jump to {dayForecast.latest_forecast_date}
-            </button>
-          )}
           {dayForecast?.is_official && (
             <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
               official

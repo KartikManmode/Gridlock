@@ -1,7 +1,3 @@
-# Note: `property: hostport` uses Render private networking (Starter+ plans,
-# required for cron jobs as well). If deploying `gridlock-ml` and
-# `gridlock-backend` on Render Free web plans, set `ML_SERVICE_URL` manually on
-# `gridlock-backend` to `https://<your-gridlock-ml-service>.onrender.com`.
 services:
   - type: web
     name: gridlock-ml
@@ -22,7 +18,6 @@ services:
     runtime: node
     buildCommand: cd backend && npm install
     startCommand: cd backend && npm start
-    healthCheckPath: /
     envVars:
       - key: NODE_ENV
         value: production
@@ -42,7 +37,7 @@ services:
         fromService:
           type: web
           name: gridlock-ml
-          property: hostport
+          property: url
       - key: ML_INTERNAL_KEY
         fromService:
           type: web
@@ -68,7 +63,7 @@ services:
         fromService:
           type: web
           name: gridlock-ml
-          property: hostport
+          property: url
       - key: ML_INTERNAL_KEY
         fromService:
           type: web
@@ -94,7 +89,7 @@ services:
         fromService:
           type: web
           name: gridlock-ml
-          property: hostport
+          property: url
       - key: ML_INTERNAL_KEY
         fromService:
           type: web

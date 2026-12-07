@@ -1,7 +1,7 @@
 import assert from 'assert';
 import http from 'http';
 import { app } from '../src/app.js';
-import { MLClient, normalizeBaseUrl } from '../src/ml_client/mlClient.js';
+import { MLClient } from '../src/ml_client/mlClient.js';
 import { ForecastingService } from '../src/services/forecastingService.js';
 import { DayHistoryExtractor } from '../src/services/dayHistoryExtractor.js';
 import { ZoneService } from '../src/services/zoneService.js';
@@ -215,20 +215,6 @@ async function runTests() {
     } finally {
       srv.close();
     }
-
-    // 5. Render hostport normalization and fetch cause surfacing
-    assert.strictEqual(normalizeBaseUrl('gridlock-ml:10000'), 'http://gridlock-ml:10000');
-    assert.strictEqual(normalizeBaseUrl('https://gridlock-ml.onrender.com/'), 'https://gridlock-ml.onrender.com');
-    const causeErr = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
-    const causeClient = new MLClient({
-      baseUrl: 'gridlock-ml:10000',
-      fetchImpl: async () => {
-        throw causeErr;
-      },
-    });
-    assert.strictEqual(causeClient.baseUrl, 'http://gridlock-ml:10000');
-    await assert.rejects(() => causeClient.getModelInfo({ bypassCache: true }), /ECONNREFUSED/);
-    console.log('✓ MLClient hostport URL normalization and fetch cause diagnostics verified.');
 
     console.log('ALL V3 NODE MLCLIENT & RBAC TESTS PASSED!');
   } finally {

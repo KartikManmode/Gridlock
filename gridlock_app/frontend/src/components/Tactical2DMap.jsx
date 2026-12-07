@@ -42,20 +42,12 @@ export const Tactical2DMap = ({
       return { minLon: 77.50, maxLon: 77.76, minLat: 12.84, maxLat: 13.05 };
     }
     let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
-    let valid = false;
     zones.forEach((z) => {
-      const lon = Number(z.longitude);
-      const lat = Number(z.latitude);
-      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
-      valid = true;
-      if (lon < minLon) minLon = lon;
-      if (lon > maxLon) maxLon = lon;
-      if (lat < minLat) minLat = lat;
-      if (lat > maxLat) maxLat = lat;
+      if (z.longitude < minLon) minLon = z.longitude;
+      if (z.longitude > maxLon) maxLon = z.longitude;
+      if (z.latitude < minLat) minLat = z.latitude;
+      if (z.latitude > maxLat) maxLat = z.latitude;
     });
-    if (!valid) {
-      return { minLon: 77.50, maxLon: 77.76, minLat: 12.84, maxLat: 13.05 };
-    }
     // Add 10% breathing margin
     const lonPadding = (maxLon - minLon) * 0.1 || 0.02;
     const latPadding = (maxLat - minLat) * 0.1 || 0.02;
@@ -126,16 +118,14 @@ export const Tactical2DMap = ({
     setPan({ x: 0, y: 0 });
   };
 
-  // Zone incident count map (active only)
+  // Zone incident count map
   const zoneIncidentsMap = useMemo(() => {
     const map = new Map();
-    incidents
-      .filter((inc) => inc.status === 'REPORTED' || inc.status === 'DISPATCHED')
-      .forEach((inc) => {
-        const existing = map.get(inc.zone_id) || [];
-        existing.push(inc);
-        map.set(inc.zone_id, existing);
-      });
+    incidents.forEach((inc) => {
+      const existing = map.get(inc.zone_id) || [];
+      existing.push(inc);
+      map.set(inc.zone_id, existing);
+    });
     return map;
   }, [incidents]);
 
@@ -249,7 +239,7 @@ export const Tactical2DMap = ({
             const isSelected = selectedZone?.id === zone.id;
             const isHovered = hoveredZone?.id === zone.id;
             const zoneIncidents = zoneIncidentsMap.get(zone.id) || [];
-            const centerPt = project(Number(zone.longitude), Number(zone.latitude));
+            const centerPt = project(zone.longitude, zone.latitude);
 
             return (
               <g

@@ -99,17 +99,8 @@ class ModelPredictor:
         zone_metas: list[dict[str, Any]] = []
         zone_fallbacks: list[list[str]] = []
         per_zone_slot_fallbacks: list[list[list[str]]] = []
-        clim_override_batches: list[tuple[int, list[dict[str, float]], list[dict[str, float]]]] = []
-        weather_aware_experts = [
-            name for name in ("signal", "spatial", "shock") if name in self.experts
-        ]
-        weather_weight_sum = sum(
-            float(self.blend_weights.get(name, 0.0))
-            for name in self.active_experts
-            if name != "oracle"
-        )
 
-        for zi, z_in in enumerate(req.zones):
+        for z_in in req.zones:
             zmeta = self.resolve_zone(z_in.geohash, z_in.zone_id)
             temps_in: list[float | None] | None = None
             if z_in.temperatures is not None:
@@ -138,22 +129,6 @@ class ModelPredictor:
                 weathers=weathers_in,
                 use_dow_features=self.use_dow_features,
             )
-
-            has_weather_override = (temps_in is not None) or (weathers_in is not None)
-            if has_weather_override and weather_weight_sum < 1e-6 and weather_aware_experts:
-                clim_rows_96, _ = build_serving_day_rows(
-                    geohash=zmeta["geohash"],
-                    target_date_str=target_date_str,
-                    zone_meta=zmeta,
-                    slot_profile_store=self.slot_profile_store,
-                    climatology_store=self.climatology_store,
-                    day_d_values=z_in.day_d_values,
-                    day_d_minus_6_values=z_in.day_d_minus_6_values,
-                    temperatures=None,
-                    weathers=None,
-                    use_dow_features=self.use_dow_features,
-                )
-                clim_override_batches.append((zi, rows_96, clim_rows_96))
 
             zone_metas.append(zmeta)
             zone_fallbacks.append(fb_zone)
@@ -192,25 +167,6 @@ class ModelPredictor:
         preds, exp_preds = self._predict_rows_batch(
             all_feature_rows, all_zone_metas, all_weathers, all_temps
         )
-
-        # When weather/temperature is explicitly overridden in What-If queries and the
-        # active blend assigns ~0 weight to weather-aware experts (oracle-only blend),
-        # apply the mean learned weather response delta from trained weather-aware experts.
-        if clim_override_batches and weather_aware_experts:
-            preds = preds.copy()
-            for zi, over_rows, clim_rows in clim_override_batches:
-                df_over = pd.DataFrame(over_rows)
-                df_clim = pd.DataFrame(clim_rows)
-                deltas = [
-                    self.experts[name].predict(df_over) - self.experts[name].predict(df_clim)
-                    for name in weather_aware_experts
-                ]
-                mean_delta = np.mean(deltas, axis=0)
-                start_idx = zi * 96
-                end_idx = start_idx + 96
-                preds[start_idx:end_idx] = np.clip(
-                    preds[start_idx:end_idx] + mean_delta, MIN_DEMAND, MAX_DEMAND
-                )
 
         results: list[DayForecastZoneResult] = []
         union_fallbacks: set[str] = set()

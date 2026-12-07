@@ -17,9 +17,6 @@ if (config.DATABASE_URL) {
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
     });
-    pool.on('error', (err) => {
-      console.error('[PostgreSQL] Idle pool client error:', err.message);
-    });
   } catch (err) {
     console.error('[PostgreSQL] Failed to create connection pool:', err.message);
   }

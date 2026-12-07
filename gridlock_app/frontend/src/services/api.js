@@ -4,8 +4,6 @@ const API_BASE = cleanBase ? (cleanBase.endsWith('/api') ? cleanBase : `${cleanB
 
 const TOKEN_STORAGE_KEY = 'gridlock_auth_token';
 const USER_STORAGE_KEY = 'gridlock_auth_user';
-const REQUEST_TIMEOUT_MS = 60000;
-const ML_TIMEOUT_MS = 65000;
 
 export function getIstDateStr(dateObj = new Date()) {
   const istMs = dateObj.getTime() + 330 * 60 * 1000;
@@ -50,12 +48,7 @@ export function formatIstTimestamp(isoStr) {
 }
 
 export function getAuthToken() {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-  if (!token || token === 'undefined' || token === 'null') {
-    if (token) localStorage.removeItem(TOKEN_STORAGE_KEY);
-    return null;
-  }
-  return token;
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
 export function getStoredUser() {
@@ -97,7 +90,7 @@ export const EMPTY_KPIS = {
 };
 
 export async function fetchDashboardData() {
-  const res = await fetch(`${API_BASE}/analytics/dashboard`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const res = await fetch(`${API_BASE}/analytics/dashboard`, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) {
     throw new Error(`Dashboard request failed (HTTP ${res.status})`);
   }
@@ -105,7 +98,7 @@ export async function fetchDashboardData() {
 }
 
 export async function fetchZones() {
-  const res = await fetch(`${API_BASE}/zones`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const res = await fetch(`${API_BASE}/zones`, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) {
     throw new Error(`Zones request failed (HTTP ${res.status})`);
   }
@@ -113,7 +106,7 @@ export async function fetchZones() {
 }
 
 export async function fetchIncidents() {
-  const res = await fetch(`${API_BASE}/incidents`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const res = await fetch(`${API_BASE}/incidents`, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) {
     throw new Error(`Incidents request failed (HTTP ${res.status})`);
   }
@@ -165,7 +158,7 @@ export async function fetchDayForecast(date, zone = null) {
   if (date) qs.set('date', date);
   if (zone !== null && zone !== undefined && `${zone}`.trim() !== '') qs.set('zone', `${zone}`);
   const res = await fetch(`${API_BASE}/forecast/day?${qs.toString()}`, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -179,7 +172,7 @@ export async function fetchDayEvaluation(date, zone = null) {
   if (date) qs.set('date', date);
   if (zone !== null && zone !== undefined && `${zone}`.trim() !== '') qs.set('zone', `${zone}`);
   const res = await fetch(`${API_BASE}/forecast/day/evaluation?${qs.toString()}`, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -200,7 +193,7 @@ export async function fetchWhatIfForecast({ date, zone = null, weather = null, t
         ? { temperature: Number(temperature) }
         : {}),
     }),
-    signal: AbortSignal.timeout(ML_TIMEOUT_MS),
+    signal: AbortSignal.timeout(12000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -214,7 +207,7 @@ export async function regenerateDayForecast({ date, zone = null }) {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify({ date, zone }),
-    signal: AbortSignal.timeout(ML_TIMEOUT_MS),
+    signal: AbortSignal.timeout(15000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -227,7 +220,7 @@ export async function fetchModelInfo() {
   try {
     const res = await fetch(`${API_BASE}/model/info`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
       return await res.json();
@@ -246,32 +239,20 @@ export async function loginUser(email, password) {
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || 'Authentication failed.');
-  const token = data.access_token || data.token;
-  if (!token || !data.user) {
-    throw new Error('Invalid login response from server.');
-  }
-  saveAuthSession(token, data.user);
-  return { user: data.user, token, permissions: data.permissions };
+  saveAuthSession(data.token, data.user);
+  return { user: data.user, token: data.token, permissions: data.permissions };
 }
 
-export async function registerUser(nameOrPayload, emailArg, passwordArg) {
-  const payload =
-    typeof nameOrPayload === 'object' && nameOrPayload !== null
-      ? nameOrPayload
-      : { name: nameOrPayload, email: emailArg, password: passwordArg };
+export async function registerUser({ name, email, password }) {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ name, email, password }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || 'Registration failed.');
-  const token = data.access_token || data.token || null;
-  const user = data.user || data;
-  if (token && user) {
-    saveAuthSession(token, user);
-  }
-  return { user, token };
+  saveAuthSession(data.token, data.user);
+  return { user: data.user, token: data.token };
 }
 
 export async function syncSession() {
@@ -286,10 +267,7 @@ export async function syncSession() {
       return null;
     }
     const data = await res.json();
-    const freshToken = data.access_token || data.token || token;
-    if (freshToken && data.user) {
-      saveAuthSession(freshToken, data.user);
-    }
+    saveAuthSession(data.token, data.user);
     return data.user;
   } catch {
     return getStoredUser();
@@ -331,7 +309,7 @@ export async function fetchSystemHealth() {
   try {
     const res = await fetch(`${API_BASE}/analytics/health`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.ok) return await res.json();
   } catch {
@@ -343,7 +321,7 @@ export async function fetchSystemHealth() {
 export async function fetchPipelineHealth() {
   try {
     const res = await fetch(`${API_BASE}/health/pipeline`, {
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.ok) return await res.json();
   } catch {

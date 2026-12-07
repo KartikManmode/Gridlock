@@ -25,7 +25,7 @@ import {
 } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
-const WEATHER_OPTIONS = ['', 'Sunny', 'Rain', 'Fog'];
+const WEATHER_OPTIONS = ['', 'Sunny', 'Cloudy', 'Rain', 'Fog'];
 
 export const ZoneDrawer = ({
   zone,
@@ -115,7 +115,6 @@ export const ZoneDrawer = ({
   if (!zone) return null;
 
   const activeSlotRow = slotForecastMap.get(slotIndex) || null;
-  const activeWhatIfRow = whatIfMap.get(slotIndex) || null;
   const effectiveSource = activeSlotRow?.model_source || dayForecastMeta?.model_source || modelInfo?.model_source;
   const isFallback = effectiveSource === 'fallback_baseline';
   const isProvisional = Boolean(modelInfo?.provisional);
@@ -238,13 +237,6 @@ export const ZoneDrawer = ({
               {effectiveLevel}
             </span>
           </div>
-          {activeWhatIfRow && predictedPct !== null && (
-            <div className="text-[10px] font-mono text-amber-300 mt-0.5">
-              What-If: {(activeWhatIfRow.predicted * 100).toFixed(1)}% (
-              {activeWhatIfRow.predicted * 100 - predictedPct >= 0 ? '+' : ''}
-              {(activeWhatIfRow.predicted * 100 - predictedPct).toFixed(1)}%)
-            </div>
-          )}
           {dayForecastMeta?.target_date && (
             <div className="text-[10px] font-mono text-slate-500 mt-0.5">
               Target: {dayForecastMeta.target_date}

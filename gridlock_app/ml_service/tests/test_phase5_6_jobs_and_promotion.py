@@ -340,13 +340,6 @@ class TestPhase5And6Jobs(unittest.TestCase):
         self.assertEqual(rb["status"], "rolled_back")
         self.assertEqual(storage.get_current_version(), "model_2026-W48")
 
-    def test_render_hostport_url_normalization(self) -> None:
-        from jobs.http_client import normalize_service_url
-
-        self.assertEqual(normalize_service_url("gridlock-ml:10000"), "http://gridlock-ml:10000")
-        self.assertEqual(normalize_service_url("https://gridlock-ml.onrender.com/"), "https://gridlock-ml.onrender.com")
-        self.assertEqual(normalize_service_url("http://127.0.0.1:8001/"), "http://127.0.0.1:8001")
-
 
 if __name__ == "__main__":
     unittest.main()

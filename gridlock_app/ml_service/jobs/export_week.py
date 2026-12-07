@@ -123,23 +123,19 @@ def export_week(
             )
             fetched = cur.fetchall()
             if not zones_csv.exists():
-                bundled_zones = Path(__file__).resolve().parents[1] / "app" / "zones.csv"
+                cur.execute(
+                    """
+                    SELECT id, geohash, junction_name, latitude, longitude, capacity, zone_tier
+                    FROM zones ORDER BY id ASC
+                    """
+                )
+                zrows = cur.fetchall()
                 zones_csv.parent.mkdir(parents=True, exist_ok=True)
-                if bundled_zones.exists():
-                    zones_csv.write_bytes(bundled_zones.read_bytes())
-                else:
-                    cur.execute(
-                        """
-                        SELECT id, geohash, junction_name, latitude, longitude, capacity, zone_tier
-                        FROM zones ORDER BY id ASC
-                        """
-                    )
-                    zrows = cur.fetchall()
-                    with zones_csv.open("w", encoding="utf-8", newline="") as zf:
-                        zw = csv.writer(zf)
-                        zw.writerow(["zone_id", "geohash", "junction_name", "latitude", "longitude", "capacity", "zone_tier", "road_type", "lanes", "large_vehicles"])
-                        for zid, gh, jname, lat, lon, cap, tier in zrows:
-                            zw.writerow([zid, gh, jname, lat, lon, cap, tier or "Core City", "Arterial", 4, "Allowed"])
+                with zones_csv.open("w", encoding="utf-8", newline="") as zf:
+                    zw = csv.writer(zf)
+                    zw.writerow(["zone_id", "geohash", "junction_name", "latitude", "longitude", "capacity", "zone_tier", "road_type", "lanes", "large_vehicles"])
+                    for zid, gh, jname, lat, lon, cap, tier in zrows:
+                        zw.writerow([zid, gh, jname, lat, lon, cap, tier or "Core City", "Arterial", 4, "Yes"])
     finally:
         conn.close()
 

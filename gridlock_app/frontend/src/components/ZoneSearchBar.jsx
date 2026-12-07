@@ -62,7 +62,7 @@ export const ZoneSearchBar = ({ zones, onSelectZone }) => {
   return (
     <div
       ref={containerRef}
-      className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-72 sm:w-80"
+      className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-72 sm:w-84"
     >
       {/* Search Pill */}
       <div className="flex items-center px-3.5 py-2 rounded-xl bg-slate-950/80 border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-xl focus-within:border-sky-500/60 transition-colors">

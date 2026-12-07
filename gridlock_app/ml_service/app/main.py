@@ -145,7 +145,6 @@ def model_info() -> ModelInfoResponse:
     pipeline_status = state.pipeline_status
 
     if os.environ.get("MODEL_SOURCE_LOCAL", "false").lower() != "true":
-        storage = None
         try:
             from registry.storage import build_storage_from_env
 
@@ -156,12 +155,6 @@ def model_info() -> ModelInfoResponse:
             state.pipeline_status = pipeline_status
         except Exception as err:
             print(f"[ml_service] Warning: unable to refresh registry metadata: {err}")
-        finally:
-            if storage is not None and hasattr(storage, "client"):
-                try:
-                    storage.client.close()
-                except Exception:
-                    pass
 
     labels = m.get("labels", [])
     weeks_trained = int(m.get("weeks_trained", len(m.get("weeks_used", []))))
