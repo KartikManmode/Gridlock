@@ -222,6 +222,13 @@ def run_weekly_retrain(
     as_of_ist: datetime | None = None,
 ) -> dict[str, Any]:
     ml_root = Path(__file__).resolve().parents[1]
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(ml_root.parent / ".env", override=False)
+    except ImportError:
+        pass
+
     data_dir = Path(os.environ.get("DATA_DIR", str(ml_root.parent / "data")))
     weekly_dir = weekly_dir or (data_dir / "weekly")
     zones_csv = zones_csv or (data_dir / "zones.csv")

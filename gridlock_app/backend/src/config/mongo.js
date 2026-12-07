@@ -5,7 +5,7 @@ let client = null;
 let database = null;
 let isConnecting = false;
 
-const DB_NAME = 'gridlock_predictions';
+const DB_NAME = process.env.MONGO_DB || 'gridlock_predictions';
 
 function getFallbackDirectUri(srvUri) {
   const match = srvUri.match(/^mongodb\+srv:\/\/([^:]+):([^@]+)@([^\/]+)(\/.*)?$/);

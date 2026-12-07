@@ -13,27 +13,35 @@ export const IncidentModal = ({
   const [severity, setSeverity] = useState('HIGH');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   useEffect(() => {
+    if (!isOpen) return;
+    setSubmitError('');
     if (preselectedZone?.id) {
       setSelectedZoneId(preselectedZone.id);
+    } else if (zones.length > 0 && !zones.some((z) => z.id === selectedZoneId)) {
+      setSelectedZoneId(zones[0].id);
     }
-  }, [preselectedZone]);
+  }, [isOpen, preselectedZone, zones]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setSubmitError('');
     setIsSubmitting(true);
     try {
       await onSubmit({
-        zone_id: selectedZoneId,
+        zone_id: Number(selectedZoneId),
         violation_type: violationType,
         severity,
         description: description || 'Citizen reported traffic obstruction causing chokepoint',
       });
       setDescription('');
       onClose();
+    } catch (err) {
+      setSubmitError(err.message || 'Failed to submit incident.');
     } finally {
       setIsSubmitting(false);
     }
@@ -61,6 +69,11 @@ export const IncidentModal = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs">
+          {submitError && (
+            <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-300">
+              {submitError}
+            </div>
+          )}
           {/* Target Zone */}
           <div>
             <label className="block font-semibold text-slate-300 mb-1.5">Target Junction / Zone</label>

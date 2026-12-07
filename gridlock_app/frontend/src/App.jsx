@@ -225,6 +225,7 @@ export function App() {
 
   const handleResolveIncident = async (incidentId) => {
     try {
+      const target = incidents.find((inc) => inc.id === incidentId);
       await resolveIncident(incidentId);
       setIncidents((prev) =>
         prev.map((inc) =>
@@ -234,6 +235,10 @@ export function App() {
       setKpis((prev) => ({
         ...prev,
         active_incidents_count: Math.max(0, prev.active_incidents_count - 1),
+        dispatched_units_count:
+          target?.status === 'DISPATCHED'
+            ? Math.max(0, prev.dispatched_units_count - 1)
+            : prev.dispatched_units_count,
       }));
     } catch (err) {
       showError(err.message);

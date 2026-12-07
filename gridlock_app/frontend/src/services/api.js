@@ -48,7 +48,12 @@ export function formatIstTimestamp(isoStr) {
 }
 
 export function getAuthToken() {
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  if (!token || token === 'undefined' || token === 'null') {
+    if (token) localStorage.removeItem(TOKEN_STORAGE_KEY);
+    return null;
+  }
+  return token;
 }
 
 export function getStoredUser() {
@@ -239,20 +244,32 @@ export async function loginUser(email, password) {
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || 'Authentication failed.');
-  saveAuthSession(data.token, data.user);
-  return { user: data.user, token: data.token, permissions: data.permissions };
+  const token = data.access_token || data.token;
+  if (!token || !data.user) {
+    throw new Error('Invalid login response from server.');
+  }
+  saveAuthSession(token, data.user);
+  return { user: data.user, token, permissions: data.permissions };
 }
 
-export async function registerUser({ name, email, password }) {
+export async function registerUser(nameOrPayload, emailArg, passwordArg) {
+  const payload =
+    typeof nameOrPayload === 'object' && nameOrPayload !== null
+      ? nameOrPayload
+      : { name: nameOrPayload, email: emailArg, password: passwordArg };
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || 'Registration failed.');
-  saveAuthSession(data.token, data.user);
-  return { user: data.user, token: data.token };
+  const token = data.access_token || data.token || null;
+  const user = data.user || data;
+  if (token && user) {
+    saveAuthSession(token, user);
+  }
+  return { user, token };
 }
 
 export async function syncSession() {
@@ -267,7 +284,10 @@ export async function syncSession() {
       return null;
     }
     const data = await res.json();
-    saveAuthSession(data.token, data.user);
+    const freshToken = data.access_token || data.token || token;
+    if (freshToken && data.user) {
+      saveAuthSession(freshToken, data.user);
+    }
     return data.user;
   } catch {
     return getStoredUser();

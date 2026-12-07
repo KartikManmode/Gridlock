@@ -1,0 +1,22 @@
+zone_id,geohash,junction_name,latitude,longitude,capacity,zone_tier,road_type,lanes,large_vehicles,landmark
+1,qp02zt,Silk Board Chokepoint,12.9177,77.6238,3500,Core City,National Highway,4,Allowed,Central Silk Board Junction
+2,qp02z1,MG Road Junction,12.9756,77.6066,2200,Core City,Arterial Boulevard,3,Restricted,Trinity Metro Station
+3,qp08bj,Indiranagar 100ft Rd,12.9784,77.6408,1800,Mid-Ring,Commercial Corridor,2,Not Allowed,12th Main Junction
+4,qp08gt,Hebbal Flyover,13.0358,77.597,3200,Mid-Ring,Elevated Expressway,4,Allowed,KIA Airport Corridor
+5,qp02zm,Koramangala Sony World,12.9345,77.6266,2000,Core City,Major Arterial,2,Not Allowed,80 Feet Road Hub
+6,qp08fz,Whitefield ITPL Hub,12.9855,77.7366,2800,Periphery,IT Artery,3,Allowed,ITPL Main Gate
+7,qp02zp,BTM Layout 2nd Stage,12.9166,77.6101,1600,Core City,Collector Arterial,2,Not Allowed,Udupi Garden Signal
+8,qp08by,Marathahalli Bridge,12.9592,77.6974,2500,Mid-Ring,Outer Ring Road,3,Allowed,HAL Old Airport Junction
+9,qp02ys,Jayanagar 4th Block,12.9299,77.5824,1500,Core City,Shopping District,2,Not Allowed,Jayanagar BDA Complex
+10,qp08gh,Yeshwantpur Circle,13.025,77.554,2400,Mid-Ring,Transit Multi-modal,3,Allowed,Yeshwantpur Railway Station
+11,qp08c1,Bellandur Ecospace,12.9279,77.6762,3100,Mid-Ring,Tech Corridor Expressway,4,Allowed,Ecospace Business Park
+12,qp08dk,KR Puram Tin Factory,12.9968,77.6695,3000,Mid-Ring,Interstate Highway,4,Allowed,Hanging Cable Bridge
+13,qp02ec,Electronic City Toll,12.8452,77.6602,2900,Periphery,Elevated Tollway,3,Allowed,Phase 1 Infosys Gate
+14,qp02mj,Majestic Central Hub,12.9767,77.5713,2700,Core City,Central Transit Interchange,3,Allowed,KSRTC Kempegowda Terminal
+15,qp08mk,Mekhri Circle,13.0127,77.583,2300,Core City,VIP Corridor Underpass,3,Restricted,Palace Grounds Gate
+16,qp02hs,HSR Agara Junction,12.9221,77.6435,2100,Mid-Ring,ORR Connector,3,Allowed,Agara Lake Flyover
+17,qp08dm,Domlur Flyover,12.961,77.6387,1900,Core City,Intermediate Ring Road,2,Not Allowed,Embassy GolfLinks Access
+18,qp02sj,Sarjapur Iblur Signal,12.9196,77.6612,2600,Mid-Ring,Outer Ring Confluence,3,Allowed,Iblur Army Camp Junction
+19,qp02bg,Bannerghatta Meenakshi,12.8772,77.5955,1800,Periphery,Suburban Highway,2,Allowed,Meenakshi Mall Cross
+20,qp08py,Peenya Industrial Hub,13.0285,77.5197,2500,Periphery,Heavy Industrial Arterial,3,Allowed,Peenya 1st Stage Circle
+21,qp02vj,Vijayanagar TTMC,12.9716,77.5407,2300,Core City,Transit Multi-modal Artery,3,Allowed,Vijayanagar Metro & Bus Terminal

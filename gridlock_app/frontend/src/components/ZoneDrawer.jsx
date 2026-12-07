@@ -25,7 +25,7 @@ import {
 } from '../services/api';
 import { getCongestionColor } from '../utils/geohash';
 
-const WEATHER_OPTIONS = ['', 'Sunny', 'Cloudy', 'Rain', 'Fog'];
+const WEATHER_OPTIONS = ['', 'Sunny', 'Rain', 'Fog'];
 
 export const ZoneDrawer = ({
   zone,

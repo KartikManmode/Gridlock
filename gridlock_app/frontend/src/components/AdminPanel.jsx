@@ -33,7 +33,7 @@ export const AdminPanel = ({ isOpen, onClose, zones, onZoneCreated }) => {
     setErrorMsg('');
     setStatusMsg('');
     if (activeTab === 'users') {
-      fetchUsers().then(setUsers);
+      fetchUsers().then(setUsers).catch((err) => setErrorMsg(err.message || 'Failed to fetch users.'));
     } else if (activeTab === 'health') {
       fetchSystemHealth().then(setHealth);
     }

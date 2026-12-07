@@ -344,7 +344,7 @@ export const MapLibreHeatmap = ({
     });
 
     const activeIncidentZones = (incidentsRef.current || [])
-      .filter(inc => inc.status !== 'RESOLVED')
+      .filter(inc => inc.status === 'REPORTED' || inc.status === 'DISPATCHED')
       .map(inc => {
         const z = currentZones.find(item => item.id === inc.zone_id);
         return z && Number.isFinite(Number(z.longitude)) && Number.isFinite(Number(z.latitude))
@@ -388,12 +388,18 @@ export const MapLibreHeatmap = ({
   const zoneBounds = useMemo(() => {
     if (!zones || zones.length === 0) return null;
     let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+    let valid = false;
     zones.forEach(z => {
-      if (z.longitude < minLon) minLon = z.longitude;
-      if (z.longitude > maxLon) maxLon = z.longitude;
-      if (z.latitude < minLat) minLat = z.latitude;
-      if (z.latitude > maxLat) maxLat = z.latitude;
+      const lon = Number(z.longitude);
+      const lat = Number(z.latitude);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+      valid = true;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
     });
+    if (!valid) return null;
     return [
       [minLon - 0.015, minLat - 0.015],
       [maxLon + 0.015, maxLat + 0.015],
@@ -629,7 +635,7 @@ export const MapLibreHeatmap = ({
           if (e.features && e.features.length > 0) {
             const feature = e.features[0];
             const zoneId = feature.properties?.id;
-            const matched = zonesRef.current.find(z => z.id === zoneId);
+            const matched = zonesRef.current.find(z => Number(z.id) === Number(zoneId));
             if (matched) {
               setHoveredZone({
                 ...matched,
@@ -651,7 +657,7 @@ export const MapLibreHeatmap = ({
         const handleClick = (e) => {
           if (e.features && e.features.length > 0) {
             const zoneId = e.features[0].properties?.id;
-            const matched = zonesRef.current.find(z => z.id === zoneId);
+            const matched = zonesRef.current.find(z => Number(z.id) === Number(zoneId));
             if (matched) {
               onSelectZone(matched);
             }
@@ -697,23 +703,9 @@ export const MapLibreHeatmap = ({
     };
   }, [webglFailed, webglStatus.supported]);
 
-  // If WebGL is not supported or failed to initialize, render the robust 2D Canvas/SVG Map
-  if (webglFailed || !webglStatus.supported) {
-    return (
-      <Tactical2DMap
-        zones={zones}
-        incidents={incidents}
-        selectedZone={selectedZone}
-        onSelectZone={onSelectZone}
-        slotIndex={slotIndex}
-        forecastByZoneSlot={forecastByZoneSlot}
-        webglDisabledReason={webglStatus.reason}
-      />
-    );
-  }
-
   // Update GeoJSON sources whenever zones or slotIndex changes
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
 
@@ -730,20 +722,23 @@ export const MapLibreHeatmap = ({
       heatmapSource.setData(buildHeatmapGeoJSON());
     }
     tripsDataRef.current = buildTrafficTrips();
-  }, [slotIndex, zones, forecastByZoneSlot, isMapReady]);
+  }, [slotIndex, zones, forecastByZoneSlot, isMapReady, webglFailed, webglStatus.supported]);
 
   // Sync clean junction markers for all Bangalore junctions
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
     if (!map || !isMapReady) return;
 
     markersRef.current.forEach(m => m.remove());
     markersRef.current = [];
 
-    const scored = zones.map(z => ({
-      zone: z,
-      ...getSlotCongestion(z.current_congestion_level, z.id, slotIndex),
-    }));
+    const scored = zones
+      .filter(z => Number.isFinite(Number(z.longitude)) && Number.isFinite(Number(z.latitude)))
+      .map(z => ({
+        zone: z,
+        ...getSlotCongestion(z.current_congestion_level, z.id, slotIndex),
+      }));
 
     scored.forEach(({ zone, level, volume, p10, p90, hasStored }) => {
       const isSelected = selectedZone?.id === zone.id;
@@ -793,32 +788,52 @@ export const MapLibreHeatmap = ({
       });
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
-        .setLngLat([zone.longitude, zone.latitude])
+        .setLngLat([Number(zone.longitude), Number(zone.latitude)])
         .addTo(map);
 
       markersRef.current.push(marker);
     });
-  }, [zones, slotIndex, selectedZone, isMapReady, forecastByZoneSlot]);
+  }, [zones, slotIndex, selectedZone, isMapReady, forecastByZoneSlot, webglFailed, webglStatus.supported]);
 
   // Fit bounds when zones change if bounds are defined
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     if (isMapReady && zoneBounds && mapRef.current) {
       fitToAllZones();
     }
-  }, [zoneBounds, isMapReady]);
+  }, [zoneBounds, isMapReady, webglFailed, webglStatus.supported]);
 
   // Center on selected zone if changed
   useEffect(() => {
+    if (webglFailed || !webglStatus.supported) return;
     const map = mapRef.current;
     if (!map || !selectedZone) return;
+    const lon = Number(selectedZone.longitude);
+    const lat = Number(selectedZone.latitude);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
 
     map.flyTo({
-      center: [selectedZone.longitude, selectedZone.latitude],
+      center: [lon, lat],
       zoom: 13.5,
       essential: true,
       duration: 900,
     });
-  }, [selectedZone]);
+  }, [selectedZone, webglFailed, webglStatus.supported]);
+
+  // If WebGL is not supported or failed to initialize, render the robust 2D Canvas/SVG Map
+  if (webglFailed || !webglStatus.supported) {
+    return (
+      <Tactical2DMap
+        zones={zones}
+        incidents={incidents}
+        selectedZone={selectedZone}
+        onSelectZone={onSelectZone}
+        slotIndex={slotIndex}
+        forecastByZoneSlot={forecastByZoneSlot}
+        webglDisabledReason={webglStatus.reason}
+      />
+    );
+  }
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950">
@@ -837,7 +852,7 @@ export const MapLibreHeatmap = ({
       {!isMapReady && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm z-30">
           <div className="flex flex-col items-center space-y-3">
-            <div className="w-10 h-10 border-3 border-sky-500 border-t-transparent rounded-full animate-spin" />
+            <div className="w-10 h-10 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
             <span className="text-sm font-semibold text-slate-300">Initializing Gridlock Map Engine...</span>
           </div>
         </div>
@@ -882,7 +897,7 @@ export const MapLibreHeatmap = ({
       {hoveredZone && tooltipPos && (() => {
         const slotStats = getSlotCongestion(hoveredZone.current_congestion_level, hoveredZone.id, slotIndex);
         const vol = hoveredZone.forecast_volume ?? slotStats.volume;
-        const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && i.status !== 'RESOLVED').length;
+        const zoneIncidents = incidents.filter(i => i.zone_id === hoveredZone.id && (i.status === 'REPORTED' || i.status === 'DISPATCHED')).length;
 
         return (
           <div
